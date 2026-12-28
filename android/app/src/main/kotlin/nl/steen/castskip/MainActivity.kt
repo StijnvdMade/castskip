@@ -29,12 +29,17 @@ internal object MonitorBridge {
             "ip" to prefs.getString("ip", "10.0.0.2"),
             "automatic" to prefs.getBoolean("automatic", false),
             "diagnosis" to prefs.getBoolean("diagnosis", false),
+            "reload" to prefs.getBoolean("reload", false),
+            "delay" to prefs.getInt("delay", 1),
+            "sponsorBlock" to prefs.getBoolean("sponsorBlock", false),
+            "categories" to prefs.getStringSet("categories", setOf("sponsor"))?.toList(),
             "theme" to prefs.getString("theme", "system")
         )
     }
 }
 
 class MainActivity : FlutterActivity() {
+    private val discovery by lazy { CastDiscovery(applicationContext) }
     private var channel: MethodChannel? = null
     private var permissionResult: MethodChannel.Result? = null
 
@@ -45,6 +50,11 @@ class MainActivity : FlutterActivity() {
         channel?.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "discover" -> discovery.start(result)
+                    "cancelDiscovery" -> {
+                        discovery.cancel()
+                        result.success(null)
+                    }
                     "restore" -> result.success(mapOf(
                         "settings" to MonitorBridge.settings(this),
                         "state" to MonitorBridge.last
@@ -54,6 +64,10 @@ class MainActivity : FlutterActivity() {
                             .putString("ip", call.argument<String>("ip"))
                             .putBoolean("automatic", call.argument<Boolean>("automatic") == true)
                             .putBoolean("diagnosis", call.argument<Boolean>("diagnosis") == true)
+                            .putBoolean("reload", call.argument<Boolean>("reload") == true)
+                            .putInt("delay", call.argument<Int>("delay") ?: 1)
+                            .putBoolean("sponsorBlock", call.argument<Boolean>("sponsorBlock") == true)
+                            .putStringSet("categories", call.argument<List<String>>("categories")?.toSet())
                             .putString("theme", call.argument<String>("theme")).apply()
                         MonitorBridge.service?.configure()
                         result.success(null)
@@ -104,6 +118,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        discovery.cancel()
         if (MonitorBridge.ui === channel) MonitorBridge.ui = null
         channel?.setMethodCallHandler(null)
         channel = null

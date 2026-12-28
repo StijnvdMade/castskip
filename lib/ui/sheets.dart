@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../monitor/model.dart';
 import '../platform/control.dart';
+import 'playback_options.dart';
 
 Future<void> editIp(BuildContext context, Control control) async {
   final value = await showDialog<String>(
@@ -119,6 +120,8 @@ Future<void> showPreferences(BuildContext context, Control control) =>
                         ),
                     ],
                   ),
+                  const Divider(height: 34),
+                  PlaybackOptions(control),
                   const Divider(height: 34),
                   const Text(
                     'Achtergrondactiviteit',

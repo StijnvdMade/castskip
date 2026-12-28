@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../monitor/model.dart';
 import '../platform/control.dart';
+import 'discovery.dart';
 import 'sheets.dart';
 import 'status_panel.dart';
 
@@ -96,22 +97,34 @@ class _Home extends StatelessWidget {
         StatusPanel(control),
         const SizedBox(height: 14),
         _Surface(
-          child: ListTile(
-            onTap: enabled ? () => editIp(context, control) : null,
-            minVerticalPadding: 12,
-            leading: _IconBadge(Icons.cast_rounded),
-            title: const Text('Chromecast'),
-            subtitle: Text(
-              settings.ip,
-              style: const TextStyle(
-                fontFeatures: [FontFeature.tabularFigures()],
+          child: Column(
+            children: [
+              ListTile(
+                onTap: enabled ? () => editIp(context, control) : null,
+                minVerticalPadding: 12,
+                leading: _IconBadge(Icons.cast_rounded),
+                title: const Text('Chromecast'),
+                subtitle: Text(
+                  settings.ip,
+                  style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.edit_outlined,
+                  size: 21,
+                  semanticLabel: 'IP-adres wijzigen',
+                ),
               ),
-            ),
-            trailing: const Icon(
-              Icons.edit_outlined,
-              size: 21,
-              semanticLabel: 'IP-adres wijzigen',
-            ),
+              const Divider(height: 1, indent: 16, endIndent: 16),
+              TextButton.icon(
+                onPressed: enabled
+                    ? () => chooseChromecast(context, control)
+                    : null,
+                icon: const Icon(Icons.search_rounded),
+                label: const Text('Chromecast zoeken'),
+              ),
+            ],
           ),
         ),
       ],
@@ -168,7 +181,21 @@ class _Home extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        _Surface(
+          child: ListTile(
+            leading: const Icon(Icons.tune_rounded),
+            onTap: () => showPreferences(context, control),
+            title: const Text('Herlaadtruc en SponsorBlock'),
+            subtitle: Text(
+              settings.diagnosis
+                  ? 'Gepauzeerd voor diagnose'
+                  : 'Herladen ${settings.reload ? "na ${settings.delay} s" : "uit"} · SponsorBlock ${settings.segmentsEnabled ? "aan" : "uit"}',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+          ),
+        ),
+        const SizedBox(height: 10),
         _Surface(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
@@ -176,19 +203,24 @@ class _Home extends StatelessWidget {
               children: [
                 _IconBadge(Icons.send_outlined),
                 const SizedBox(width: 13),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Verzonden verzoeken',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      SizedBox(height: 3),
-                      Text(
+                      const SizedBox(height: 3),
+                      if (state.seeks + state.reloads > 0)
+                        Text(
+                          'Skip ${state.sent - state.reloads - state.seeks} · Herladen ${state.reloads} · Segmenten ${state.seeks}',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      const Text(
                         'Tv-bevestiging onbekend',
                         style: TextStyle(fontSize: 13),
                       ),

@@ -11,6 +11,7 @@ void main() {
   late Settings settings;
   late Snapshot initial;
   late bool permission;
+  late List<Object?> devices;
 
   Future<Control> launch(
     WidgetTester t, {
@@ -25,6 +26,8 @@ void main() {
           switch (call.method) {
             case 'restore':
               return {'settings': settings.toMap(), 'state': initial.toMap()};
+            case 'discover':
+              return devices;
             case 'permission':
               return permission;
             case 'save':
@@ -53,6 +56,7 @@ void main() {
     settings = const Settings();
     initial = const Snapshot();
     permission = true;
+    devices = [];
   });
 
   testWidgets(
@@ -139,4 +143,71 @@ void main() {
     expect(settings.theme, Appearance.dark);
     expect(t.takeException(), isNull);
   });
+  testWidgets(
+    'discovery offers LAN devices once and saves only the selection',
+    (t) async {
+      devices = [
+        {'name': 'Keuken', 'ip': '192.168.1.3'},
+        {'name': 'Keuken', 'ip': '192.168.1.3'},
+        {'name': 'Slaapkamer', 'ip': '10.0.0.14'},
+        {'name': 'Ongeldig', 'ip': '8.8.8.8'},
+        null,
+      ];
+      await launch(t);
+      await t.tap(find.text('Chromecast zoeken'));
+      await t.pumpAndSettle();
+      expect(find.text('Keuken'), findsOneWidget);
+      expect(find.text('Ongeldig'), findsNothing);
+      expect(settings.ip, '10.0.0.2');
+      await t.tap(find.text('Slaapkamer'));
+      await t.pumpAndSettle();
+      expect(settings.ip, '10.0.0.14');
+      expect(find.text('10.0.0.14'), findsOneWidget);
+      expect(calls.map((e) => e.method), contains('cancelDiscovery'));
+    },
+  );
+  testWidgets('empty search can be cancelled without changing the saved IP', (
+    t,
+  ) async {
+    await launch(t, size: const Size(320, 600));
+    await t.ensureVisible(find.text('Chromecast zoeken'));
+    await t.tap(find.text('Chromecast zoeken'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Geen Chromecast gevonden'), findsOneWidget);
+    await t.tap(find.text('Annuleren'));
+    await t.pumpAndSettle();
+    expect(calls.map((c) => c.method), isNot(contains('save')));
+  });
+  testWidgets(
+    'experimental options persist and allow changing delay and categories',
+    (t) async {
+      await launch(t);
+      await t.ensureVisible(find.text('Herlaadtruc en SponsorBlock'));
+      await t.tap(find.text('Herlaadtruc en SponsorBlock'));
+      await t.pumpAndSettle();
+      expect(settings.needsPlayback, isFalse);
+      await t.tap(find.text('Herlaadtruc bij reclame'));
+      await t.pumpAndSettle();
+      expect(settings.reload, isTrue);
+      await t.tap(find.text('1 s').hitTestable());
+      await t.pumpAndSettle();
+      await t.tap(find.text('3 s').hitTestable().last);
+      await t.pumpAndSettle();
+      expect(settings.delay, 3);
+      await t.ensureVisible(find.text('SponsorBlock'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('SponsorBlock'));
+      await t.pumpAndSettle();
+      expect(settings.sponsorBlock, isTrue);
+      await t.ensureVisible(find.text('Intro'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Intro'));
+      await t.pumpAndSettle();
+      expect(settings.categories, {
+        SegmentCategory.sponsor,
+        SegmentCategory.intro,
+      });
+      expect(t.takeException(), isNull);
+    },
+  );
 }
