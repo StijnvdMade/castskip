@@ -1,0 +1,124 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/wrapper/gradle-wrapper.properties
+            pubspec.lock
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+          pub-cache: true
+      - name: Controleer dependencies, opmaak en tests
+        run: |
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Bepaal versie en buildnummer
+        id: version
+        run: |
+          version=$(awk '/^version:/{split($2,v,"+"); print v[1]}' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag komt niet overeen met pubspec.yaml" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - name: Ondertekende ARM64-release indien geconfigureerd
+        id: signing
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          STORE: ${{ secrets.CASTSKIP_KEYSTORE_BASE64 }}
+          CASTSKIP_STORE_PASSWORD: ${{ secrets.CASTSKIP_STORE_PASSWORD }}
+          CASTSKIP_KEY_ALIAS: ${{ secrets.CASTSKIP_KEY_ALIAS }}
+          CASTSKIP_KEY_PASSWORD: ${{ secrets.CASTSKIP_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$STORE$CASTSKIP_STORE_PASSWORD$CASTSKIP_KEY_ALIAS$CASTSKIP_KEY_PASSWORD" ]]; then
+            echo "::warning::Geen signing-secrets. Alleen een aparte test-APK."
+            exit 0
+          fi
+          : "${STORE:?}" "${CASTSKIP_STORE_PASSWORD:?}" "${CASTSKIP_KEY_ALIAS:?}" "${CASTSKIP_KEY_PASSWORD:?}"
+          umask 077
+          export CASTSKIP_KEYSTORE_PATH="$RUNNER_TEMP/castskip.jks"
+          trap 'rm -f "$CASTSKIP_KEYSTORE_PATH"' EXIT
+          printf %s "$STORE" | base64 --decode > "$CASTSKIP_KEYSTORE_PATH"
+          unset STORE
+          flutter build apk --no-pub --release --target-platform android-arm64 --build-number "$BUILD"
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+      - name: Aparte ARM64-testbuild
+        if: steps.signing.outputs.signed != 'yes'
+        run: flutter build apk --no-pub --debug --target-platform android-arm64 --build-number "$BUILD"
+      - name: Controleer APK
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          mode=debug
+          package=nl.steen.castskip.test
+          if [[ "$SIGNED" == yes ]]; then mode=release; package=nl.steen.castskip; fi
+          file="CastSkip-$VERSION-$BUILD-$mode-arm64-${GITHUB_SHA:0:8}.apk"
+          cp "build/app/outputs/flutter-apk/app-$mode.apk" "$file"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose "$file"
+          "$tools/aapt" dump badging "$file" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='$package' versionCode='$BUILD'" "$RUNNER_TEMP/badging"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          echo "APK=$file" >> "$GITHUB_ENV"
+          echo "MODE=$mode" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          path: ${{ env.APK }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Downloadlink
+        run: echo "[Download $APK](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publiceer pre-release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION-build.$BUILD"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          notes="Experimentele Lounge-ondersteuning. Controleer het resultaat op de tv."
+          if [[ "$MODE" == debug ]]; then
+            notes="Test-APK met tijdelijke debughandtekening en apart pakket. Updates zijn niet gegarandeerd. $notes"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Pre-release bestaat al. Gebruik het nieuwe Actions-artifact."
+          else
+            gh release create "$tag" "$APK" --target "$GITHUB_SHA" --prerelease \
+              --title "CastSkip $VERSION ($BUILD) · $MODE" --notes "$notes"
+          fi
