@@ -4,6 +4,9 @@ import 'dart:math';
 import '../cast/receiver.dart';
 import '../lounge/client.dart';
 import '../lounge/events.dart';
+import '../lounge/command.dart';
+import '../sponsor/sponsor_block.dart';
+import 'automation.dart';
 import 'failure.dart';
 import 'model.dart';
 import 'skip_gate.dart';
@@ -15,10 +18,22 @@ class Monitor {
     this.emit, {
     this.castFactory = Receiver.new,
     this.loungeFactory = Lounge.new,
+    this.segmentFactory = SponsorBlock.new,
+    this.onReload,
+    Duration initialCooldown = Duration.zero,
     Duration Function()? now,
     Random? random,
   }) : _gate = SkipGate(now ?? _clock()),
-       _random = random ?? Random();
+       _random = random ?? Random() {
+    _reloadAfter = _gate.now() + initialCooldown;
+  }
+  final SegmentSource Function() segmentFactory;
+  final void Function()? onReload;
+  late Duration _reloadAfter;
+  Automation? _automation;
+  bool _refreshing = false;
+  int? _waitingSkip;
+  int _reloads = 0, _seeks = 0;
   final void Function(Snapshot) emit;
   final CastLink Function() castFactory;
   final LoungeLink Function(String) loungeFactory;
@@ -47,7 +62,7 @@ class Monitor {
     }
     _cancel();
     _settings = settings;
-    _failures = _sent = 0;
+    _failures = _sent = _seeks = _reloads = 0;
     _gate.reset();
     _connect();
   }
@@ -65,6 +80,8 @@ class Monitor {
       _clearOffer();
       _show(Phase.monitoring, 'Modus gewijzigd. Wachten op een nieuw signaal.');
     }
+    if (settings.diagnosis) _waitingSkip = null;
+    _automation?.sync(settings);
   }
 
   void _connect() {
@@ -104,6 +121,17 @@ class Monitor {
       final lounge = _lounge = loungeFactory(_clientId);
       final updates = await lounge.bind(screen);
       if (generation != _generation) return;
+      _automation = Automation(
+        now: _gate.now,
+        source: segmentFactory,
+        send: (command) => unawaited(_send(command)),
+        log: (line) {
+          _record(line);
+          _publish(state.phase, state.detail);
+        },
+        busy: () => _sending || _refreshing || _gate.current != null,
+        reloadAllowed: () => _gate.now() >= _reloadAfter,
+      );
       _show(Phase.monitoring, 'Wachten op een expliciet skipsignaal.');
       _apply(updates);
       unawaited(_poll(generation, lounge));
@@ -117,7 +145,7 @@ class Monitor {
       final batch = await lounge.poll();
       if (generation != _generation) return;
       _failures = 0;
-      _apply(batch);
+      if (batch.isNotEmpty) _apply(batch);
       _nextPoll = Timer(const Duration(milliseconds: 350), () {
         if (generation == _generation) unawaited(_poll(generation, lounge));
       });
@@ -126,7 +154,14 @@ class Monitor {
     }
   }
 
-  void _apply(List<AdUpdate> updates) {
+  void _apply(List<PlaybackUpdate> batch) {
+    final automation = _automation!;
+    final updates = automation.playback.apply(batch);
+    _offers(updates);
+    automation.sync(_settings);
+  }
+
+  void _offers(List<AdUpdate> updates) {
     if (updates.isEmpty) return;
     _clearOffer();
     _gate.update(updates);
@@ -164,26 +199,58 @@ class Monitor {
   }
 
   Future<void> skip(int offer) async {
-    final lounge = _lounge;
-    if (lounge == null ||
+    if (_lounge == null ||
         _settings.diagnosis ||
         _sending ||
-        !_gate.take(offer)) {
+        offer != _gate.current) {
+      return;
+    }
+    if (_refreshing) {
+      _waitingSkip = offer;
+      return;
+    }
+    if (_gate.take(offer)) await _send(const LoungeCommand.skip());
+  }
+
+  Future<void> _send(LoungeCommand command) async {
+    final lounge = _lounge;
+    if (lounge == null || _settings.diagnosis || _sending || _refreshing) {
       return;
     }
     final generation = _generation;
-    _expiry?.cancel();
-    _sending = true;
-    _show(Phase.sending, 'Het skipverzoek wordt verstuurd.');
+    final kind = command.action;
+    final label = switch (kind) {
+      Action.reload => 'Herlaadverzoek',
+      Action.seek => 'SponsorBlock-verzoek',
+      Action.skip => 'Skipverzoek',
+      Action.refresh => 'Afspeelstatus',
+    };
+    if (kind == Action.refresh) {
+      _refreshing = true;
+    } else {
+      _clearOffer();
+      _sending = true;
+      if (kind == Action.reload) {
+        _reloadAfter = _gate.now() + const Duration(minutes: 1);
+        onReload?.call();
+      }
+      _show(Phase.sending, '$label wordt verstuurd.');
+    }
     try {
-      await lounge.skip();
+      await lounge.send(command);
       if (generation != _generation) return;
+      if (kind == Action.refresh) {
+        _refreshing = false;
+        final offer = _waitingSkip;
+        _waitingSkip = null;
+        if (offer != null) await skip(offer);
+        return;
+      }
       _sending = false;
       _sent++;
-      _show(
-        Phase.sent,
-        'HTTP 2xx ontvangen. Controleer het resultaat op de tv.',
-      );
+      if (kind == Action.reload) _reloads++;
+      if (kind == Action.seek) _seeks++;
+      _show(Phase.sent, '$label verzonden (HTTP 2xx). Controleer de tv.');
     } catch (error) {
       _failed(generation, error);
     }
@@ -221,10 +288,16 @@ class Monitor {
     if (phase != state.phase || state.detail != detail || _settings.diagnosis) {
       _record('${phase.label} · $detail');
     }
+    _publish(phase, detail);
+  }
+
+  void _publish(Phase phase, String detail) {
     state = Snapshot(
       phase: phase,
       detail: detail,
       sent: _sent,
+      reloads: _reloads,
+      seeks: _seeks,
       log: List.unmodifiable(_log),
       offer: phase == Phase.available && !_settings.diagnosis
           ? _gate.current
@@ -240,6 +313,10 @@ class Monitor {
 
   void _cancel() {
     _generation++;
+    _automation?.close();
+    _automation = null;
+    _refreshing = false;
+    _waitingSkip = null;
     _sending = false;
     _clearOffer();
     _retry?.cancel();

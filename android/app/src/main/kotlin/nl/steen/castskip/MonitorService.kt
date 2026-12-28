@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -20,6 +21,8 @@ import io.flutter.plugin.common.MethodChannel
 
 /** Owns exactly one headless Dart engine, independent of FlutterActivity. */
 class MonitorService : Service() {
+    // Keep only an elapsed-time deadline, without video or wall-clock data.
+    private val preferences by lazy { getSharedPreferences("castskip", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private var engine: FlutterEngine? = null
     private var worker: MethodChannel? = null
@@ -80,6 +83,14 @@ class MonitorService : Service() {
         worker = MethodChannel(flutter.dartExecutor.binaryMessenger, "castskip/worker")
         worker?.setMethodCallHandler { call, result ->
             when (call.method) {
+                "cooldown" -> {
+                    val remaining = preferences.getLong("reloadAfter", 0L) - SystemClock.elapsedRealtime()
+                    result.success(if (remaining in 1L..60_000L) remaining else 0L)
+                }
+                "reloadAttempt" -> {
+                    preferences.edit().putLong("reloadAfter", SystemClock.elapsedRealtime() + 60_000).apply()
+                    result.success(null)
+                }
                 "ready" -> {
                     ready = true
                     result.success(if (stopping) null else MonitorBridge.settings(this))
@@ -126,7 +137,9 @@ class MonitorService : Service() {
     private fun state(phase: String, message: String, running: Boolean): Map<String, Any?> = mapOf(
         "phase" to phase, "title" to message, "detail" to message, "running" to running,
         "log" to (MonitorBridge.last?.get("log") ?: emptyList<String>()),
-        "sent" to (if (running) 0 else MonitorBridge.last?.get("sent") ?: 0)
+        "sent" to (if (running) 0 else MonitorBridge.last?.get("sent") ?: 0),
+        "reloads" to (if (running) 0 else MonitorBridge.last?.get("reloads") ?: 0),
+        "seeks" to (if (running) 0 else MonitorBridge.last?.get("seeks") ?: 0)
     )
 
     private fun fail() = finish(state("error", "Achtergrondservice mislukt. Controleer de Android-instellingen.", false))

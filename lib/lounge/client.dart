@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'events.dart';
+import 'command.dart';
 
 class LoungeHttp implements Exception {
   LoungeHttp(this.status);
@@ -63,9 +64,9 @@ class Https implements Transport {
 }
 
 abstract interface class LoungeLink {
-  Future<List<AdUpdate>> bind(String screen);
-  Future<List<AdUpdate>> poll();
-  Future<void> skip();
+  Future<List<PlaybackUpdate>> bind(String screen);
+  Future<List<PlaybackUpdate>> poll();
+  Future<void> send(LoungeCommand command);
   void close();
 }
 
@@ -127,7 +128,7 @@ class Lounge implements LoungeLink {
   }
 
   @override
-  Future<List<AdUpdate>> bind(String screen) async {
+  Future<List<PlaybackUpdate>> bind(String screen) async {
     if (_started) throw StateError('Lounge-bind');
     _started = true;
     final result = jsonDecode(
@@ -152,7 +153,7 @@ class Lounge implements LoungeLink {
   }
 
   @override
-  Future<List<AdUpdate>> poll() async {
+  Future<List<PlaybackUpdate>> poll() async {
     if (_polling) throw StateError('Parallelle poll');
     _polling = true;
     try {
@@ -189,15 +190,15 @@ class Lounge implements LoungeLink {
   }
 
   @override
-  Future<void> skip() async {
+  Future<void> send(LoungeCommand command) async {
     if (_busy) throw StateError('Parallelle opdracht');
     _busy = true;
     try {
-      await _post(
-        _bind,
-        {..._session, ..._version, 'RID': '$_rid'},
-        {'count': '1', 'req${_command}__sc': 'skipAd'},
-      );
+      await _post(_bind, {
+        ..._session,
+        ..._version,
+        'RID': '$_rid',
+      }, command.body(_command));
       _rid++;
       _command++;
     } finally {

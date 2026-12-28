@@ -1,0 +1,119 @@
+import 'dart:async';
+
+import '../lounge/command.dart';
+import '../sponsor/sponsor_block.dart';
+import 'model.dart';
+import 'playback.dart';
+
+/// Lives for exactly one Lounge binding. Timers never retain a command:
+/// they re-evaluate the current settings and receiver state when they fire.
+class Automation {
+  Automation({
+    required this.now,
+    required this.source,
+    required this.send,
+    required this.log,
+    required this.busy,
+    required this.reloadAllowed,
+  }) : playback = Playback(now);
+
+  final Duration Function() now;
+  final SegmentSource Function() source;
+  final void Function(LoungeCommand) send;
+  final void Function(String) log;
+  final bool Function() busy, reloadAllowed;
+  final Playback playback;
+
+  Settings _settings = const Settings();
+  Timer? _timer;
+  Duration? _lastRefresh;
+  SegmentSource? _pending;
+  String? _requested;
+  List<Segment> _segments = const [];
+  bool _closed = false;
+
+  void sync(Settings settings) {
+    if (_closed) return;
+    _settings = settings;
+    _timer?.cancel();
+    final video = playback.video;
+    final key = settings.segmentsEnabled && playback.canLookup
+        ? '$video/${playback.duration}/${settings.categories.map((c) => c.key).join(",")}'
+        : null;
+    if (_requested != key) {
+      _pending?.close();
+      _pending = null;
+      _requested = key;
+      _segments = const [];
+      if (key != null) {
+        unawaited(_lookup(video!, playback.duration!, settings.categories));
+      }
+    }
+    if (!settings.needsPlayback) return;
+    _check();
+  }
+
+  Future<void> _lookup(
+    String id,
+    double duration,
+    Set<SegmentCategory> categories,
+  ) async {
+    final client = _pending = source();
+    try {
+      final results = await client.fetch(id, duration, categories);
+      if (_closed || _pending != client) return;
+      _segments = results;
+      log(
+        results.isEmpty
+            ? 'SponsorBlock · Geen passende segmenten.'
+            : 'SponsorBlock · ${results.length} segmenten gevonden.',
+      );
+    } catch (_) {
+      if (!_closed && _pending == client) {
+        log('SponsorBlock niet bereikbaar. De monitor blijft actief.');
+      }
+    } finally {
+      if (_pending == client) _pending = null;
+    }
+  }
+
+  void _check() {
+    if (_closed || !_settings.needsPlayback) return;
+    final ad = playback.inBreak;
+    _timer = Timer(
+      Duration(milliseconds: ad || _segments.isNotEmpty ? 250 : 1000),
+      _check,
+    );
+    if (busy()) return;
+    if (ad) {
+      if (_settings.reload && reloadAllowed()) {
+        final command = playback.takeReload(_settings.delay);
+        if (command != null) send(command);
+      }
+      return;
+    }
+    if (_settings.segmentsEnabled) {
+      final match = playback.takeSegment(_segments);
+      if (match != null) {
+        log('SponsorBlock · ${match.category.label} overslaan.');
+        send(LoungeCommand.seek(match.end));
+        return;
+      }
+    }
+    // Ask only while an opt-in feature needs position data. Never seek or
+    // reload using the response to an old request without fresh playback.
+    if (playback.needsRefresh &&
+        (_lastRefresh == null ||
+            now() - _lastRefresh! >= const Duration(seconds: 15))) {
+      _lastRefresh = now();
+      send(const LoungeCommand.refresh());
+    }
+  }
+
+  void close() {
+    _closed = true;
+    _timer?.cancel();
+    _pending?.close();
+    _pending = null;
+  }
+}

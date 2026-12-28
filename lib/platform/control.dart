@@ -9,9 +9,14 @@ import '../monitor/monitor.dart';
 Future<void> runWorker() async {
   WidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('castskip/worker');
-  final monitor = Monitor((state) {
-    unawaited(channel.invokeMethod<void>('state', state.toMap()));
-  });
+  final remaining = await channel.invokeMethod<int>('cooldown') ?? 0;
+  final monitor = Monitor(
+    (state) {
+      unawaited(channel.invokeMethod<void>('state', state.toMap()));
+    },
+    initialCooldown: Duration(milliseconds: remaining),
+    onReload: () => unawaited(channel.invokeMethod<void>('reloadAttempt')),
+  );
   channel.setMethodCallHandler((call) async {
     switch (call.method) {
       case 'configure':

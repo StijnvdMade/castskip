@@ -1,0 +1,30 @@
+/// Lounge form keys are numbered together, including read-only requests.
+enum Action { skip, reload, seek, refresh }
+
+class LoungeCommand {
+  const LoungeCommand.skip()
+    : action = Action.skip,
+      fields = const {'__sc': 'skipAd'};
+  const LoungeCommand.refresh()
+    : action = Action.refresh,
+      fields = const {'__sc': 'getNowPlaying'};
+  LoungeCommand.seek(double end)
+    : action = Action.seek,
+      fields = {'__sc': 'seekTo', '_newTime': '$end'};
+  LoungeCommand.reload(String id, int seconds, String? listId, int? index)
+    : action = Action.reload,
+      fields = {
+        '__sc': 'setPlaylist',
+        '_videoId': id,
+        '_currentTime': '$seconds',
+        '_currentIndex': '${listId == null ? -1 : index ?? -1}',
+        '_listId': ?listId,
+        '_audioOnly': 'false',
+      };
+  final Action action;
+  final Map<String, String> fields;
+  Map<String, String> body(int number) => {
+    'count': '1',
+    for (final field in fields.entries) 'req$number${field.key}': field.value,
+  };
+}

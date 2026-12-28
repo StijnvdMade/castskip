@@ -1,3 +1,5 @@
+import 'package:castskip/lounge/command.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -112,11 +114,18 @@ void main() {
         '[[2,$yes],[2,$yes],[1,$yes],[4,["onAdStateChange",{}]],[5,["noop"]]]',
       );
       final updates = cursor.accept(batch);
-      expect(updates.map((u) => u.enabled), [true, false]);
+      expect(updates.whereType<AdUpdate>().map((u) => u.enabled), [
+        true,
+        false,
+      ]);
       expect(cursor.ack, 5);
       expect(cursor.accept(batch), isEmpty);
       expect(
-        cursor.accept(parseEvents('[[6,$yes],[7,["onAdEnded"]]]')).last.enabled,
+        cursor
+            .accept(parseEvents('[[6,$yes],[7,["onAdEnded"]]]'))
+            .whereType<AdUpdate>()
+            .last
+            .enabled,
         isFalse,
       );
     },
@@ -128,9 +137,9 @@ void main() {
       final session = Lounge('client', transport: http);
       await session.bind('A+B &');
       await session.poll();
-      await session.skip();
+      await session.send(const LoungeCommand.skip());
       await session.poll();
-      await session.skip();
+      await session.send(const LoungeCommand.skip());
       final calls = http.calls;
       expect(calls.first.uri.scheme, 'https');
       expect(calls.first.uri.host, 'www.youtube.com');
@@ -159,7 +168,10 @@ void main() {
       expect(calls[5].body, 'count=1&req1__sc=skipAd');
       session.close();
       expect(http.closed, isTrue);
-      await expectLater(session.skip(), throwsA(isA<LoungeEnded>()));
+      await expectLater(
+        session.send(const LoungeCommand.skip()),
+        throwsA(isA<LoungeEnded>()),
+      );
     }
   });
   test('reject incomplete bind and changed session in poll', () async {
@@ -183,8 +195,11 @@ void main() {
     await session.bind('screen');
     final poll = session.poll();
     await expectLater(session.poll(), throwsStateError);
-    final skip = session.skip();
-    await expectLater(session.skip(), throwsStateError);
+    final skip = session.send(const LoungeCommand.skip());
+    await expectLater(
+      session.send(const LoungeCommand.skip()),
+      throwsStateError,
+    );
     await skip;
     session.close();
     pending.complete('[]');

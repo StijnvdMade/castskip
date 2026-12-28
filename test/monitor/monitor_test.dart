@@ -1,3 +1,5 @@
+import 'package:castskip/lounge/command.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -40,9 +42,9 @@ class LoungeStub implements LoungeLink {
   Future<List<AdUpdate>> poll() =>
       polls++ == 0 ? response.future : Completer<List<AdUpdate>>().future;
   @override
-  Future<void> skip() {
+  Future<void> send(LoungeCommand command) {
     commands++;
-    return command.future;
+    return this.command.future;
   }
 
   @override

@@ -84,14 +84,28 @@ List<Event> parseEvents(String input) {
   return result;
 }
 
-class AdUpdate {
-  const AdUpdate(this.enabled, this.description);
+sealed class PlaybackUpdate {
+  const PlaybackUpdate();
+}
+
+enum AdPhase { active, paused, ended, unknown }
+
+class AdUpdate extends PlaybackUpdate {
+  const AdUpdate(
+    this.enabled,
+    this.description, {
+    this.phase = AdPhase.unknown,
+    this.contentId,
+  });
   final bool enabled;
   final String description;
+  final AdPhase phase;
+  final String? contentId;
 
   static String _safe(Object? value) {
     if (value is num || value is bool) return '$value';
     if (value is String &&
+        value.length <= 12 &&
         (num.tryParse(value)?.isFinite == true ||
             ['true', 'false'].contains(value.toLowerCase()))) {
       return value;
@@ -99,43 +113,102 @@ class AdUpdate {
     return '–';
   }
 
-  factory AdUpdate.read(Object? fields) {
+  factory AdUpdate.read(Object? fields, {bool adPlaying = false}) {
     final map = fields is Map ? fields : const {};
-    final value = map['isSkipEnabled'];
-    final enabled =
-        value == true || (value is String && value.toLowerCase() == 'true');
-    final ended = [
-      'ended',
-      'end',
-      'stopped',
-      'inactive',
-      'none',
-    ].contains(map['adState']?.toString().toLowerCase());
+    final state = map['adState']?.toString().toLowerCase();
+    final explicit = _true(map['isSkipEnabled']);
+    final phase = switch (state) {
+      '-1' ||
+      '0' ||
+      '1082' ||
+      'ended' ||
+      'end' ||
+      'stopped' ||
+      'inactive' ||
+      'none' => AdPhase.ended,
+      '2' || 'paused' => AdPhase.paused,
+      '1' || '1081' || 'playing' || 'active' => AdPhase.active,
+      _ when adPlaying || explicit => AdPhase.active,
+      _ => AdPhase.unknown,
+    };
     final description = ['isSkipEnabled', 'adState', 'isSkippable', 'skipTime']
         .where((k) => k == 'isSkipEnabled' || map.containsKey(k))
         .map((k) => '$k=${_safe(map[k])}')
         .join(' · ');
-    return AdUpdate(enabled && !ended, description);
+    // adPlaying can identify the break, but only onAdStateChange grants a skip.
+    return AdUpdate(
+      !adPlaying && explicit && phase == AdPhase.active,
+      description,
+      phase: phase,
+      contentId: map['contentVideoId']?.toString(),
+    );
   }
+}
+
+bool _true(Object? v) =>
+    v == true || (v is String && v.toLowerCase() == 'true');
+
+double? _number(Object? v) {
+  final n = double.tryParse('$v');
+  return n != null && n.isFinite && n >= 0 ? n : null;
+}
+
+class VideoUpdate extends PlaybackUpdate {
+  VideoUpdate(Map data, {required bool identified})
+    : id = identified || data.containsKey('videoId')
+          ? (data['videoId']?.toString() ?? '')
+          : null,
+      listId = data['listId']?.toString(),
+      index = int.tryParse('${data['currentIndex'] ?? data['index']}'),
+      seconds = _number(data['currentTime'] ?? data['currentTimeSec']),
+      duration = _number(data['duration']),
+      state = int.tryParse('${data['state']}'),
+      speed = _number(data['playbackSpeed'] ?? data['playbackRate']),
+      restricted =
+          _true(data['isLive']) ||
+          _true(data['isLiveContent']) ||
+          data['isSeekable']?.toString().toLowerCase() == 'false' ||
+          data['canSeek']?.toString().toLowerCase() == 'false';
+  final String? id, listId;
+  final int? index, state;
+  final double? seconds, duration, speed;
+  final bool restricted;
+}
+
+class RateUpdate extends PlaybackUpdate {
+  RateUpdate(Map data)
+    : speed = _number(data['playbackSpeed'] ?? data['playbackRate']);
+  final double? speed;
 }
 
 /// One cursor per bind. An empty poll never issues a new offer.
 class EventCursor {
   int ack = -1;
-
-  List<AdUpdate> accept(List<Event> batch) {
-    final updates = <AdUpdate>[];
+  List<PlaybackUpdate> accept(List<Event> batch) {
+    final updates = <PlaybackUpdate>[];
     for (final e in batch) {
       if (e.index <= ack) continue;
       ack = e.index;
+      final data = e.data;
+      final fields = data is Map ? data : const {};
       switch (e.name) {
+        case 'adPlaying':
         case 'onAdStateChange':
-          updates.add(AdUpdate.read(e.data));
+          updates.add(AdUpdate.read(fields, adPlaying: e.name == 'adPlaying'));
         case 'onAdEnded':
         case 'onAdEnd':
+          updates.add(
+            const AdUpdate(false, 'Reclame afgelopen', phase: AdPhase.ended),
+          );
         case 'nowPlaying':
         case 'onVideoChange':
-          updates.add(const AdUpdate(false, 'Nieuwe afspeelstatus'));
+        case 'onStateChange':
+          updates.add(
+            VideoUpdate(fields, identified: e.name != 'onStateChange'),
+          );
+        case 'onPlaybackSpeedChanged':
+        case 'onPlaybackRateChange':
+          updates.add(RateUpdate(fields));
         case 'stop':
         case 'close':
         case 'loungeScreenDisconnected':
