@@ -1,0 +1,185 @@
+package nl.steen.castskip
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import io.flutter.FlutterInjector
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodChannel
+
+/** Owns exactly one headless Dart engine, independent of FlutterActivity. */
+class MonitorService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var engine: FlutterEngine? = null
+    private var worker: MethodChannel? = null
+    private var awake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private var ready = false
+    private var stopping = false
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val channelId = "castskip_monitor"
+    private val notificationId = 31082
+    private val identity = java.util.UUID.randomUUID().toString()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when {
+            intent?.action == "start" && engine == null -> {
+                try {
+                    startMonitoring()
+                } catch (_: Exception) {
+                    fail()
+                }
+            }
+            engine == null -> stopSelf()
+            intent?.getStringExtra("owner") != identity -> Unit
+            intent.action == "stop" -> stopMonitoring()
+            intent.action == "skip" -> skip(intent.getIntExtra("offer", -1))
+        }
+        return START_NOT_STICKY
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startMonitoring() {
+        MonitorBridge.service = this
+        if (Build.VERSION.SDK_INT >= 26) {
+            notifications.createNotificationChannel(
+                NotificationChannel(channelId, "CastSkip-monitor", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val starting = state("connecting", "Monitor starten", true)
+        val note = notification(starting)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(notificationId, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(notificationId, note)
+        }
+        MonitorBridge.publish(starting)
+
+        awake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CastSkip:monitor")
+        awake?.acquire()
+        wifi = applicationContext.getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "CastSkip:cast")
+        wifi?.acquire()
+
+        val flutter = FlutterEngine(applicationContext)
+        engine = flutter
+        worker = MethodChannel(flutter.dartExecutor.binaryMessenger, "castskip/worker")
+        worker?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "ready" -> {
+                    ready = true
+                    result.success(if (stopping) null else MonitorBridge.settings(this))
+                }
+                "state" -> {
+                    val snapshot = call.arguments as Map<*, *>
+                    result.success(null)
+                    if (snapshot["running"] != true) {
+                        finish(snapshot)
+                    } else if (!stopping) {
+                        MonitorBridge.publish(snapshot)
+                        try {
+                            notifications.notify(notificationId, notification(snapshot))
+                        } catch (_: SecurityException) {
+                            fail()
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        val bundle = FlutterInjector.instance().flutterLoader().findAppBundlePath()
+        flutter.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint(bundle, "monitorMain"))
+        handler.postDelayed({ if (!ready) fail() }, 15000)
+    }
+
+    fun configure() {
+        if (ready && !stopping) worker?.invokeMethod("configure", MonitorBridge.settings(this))
+    }
+
+    fun skip(offer: Int?) {
+        if (ready && !stopping && offer != null && offer == MonitorBridge.last?.get("offer")) {
+            worker?.invokeMethod("skip", offer)
+        }
+    }
+
+    fun stopMonitoring() {
+        if (stopping) return
+        stopping = true
+        if (ready) worker?.invokeMethod("stop", null)
+        handler.postDelayed({ finish(state("idle", "Monitor gestopt.", false)) }, if (ready) 1500L else 0L)
+    }
+
+    private fun state(phase: String, message: String, running: Boolean): Map<String, Any?> = mapOf(
+        "phase" to phase, "title" to message, "detail" to message, "running" to running,
+        "log" to (MonitorBridge.last?.get("log") ?: emptyList<String>()),
+        "sent" to (if (running) 0 else MonitorBridge.last?.get("sent") ?: 0)
+    )
+
+    private fun fail() = finish(state("error", "Achtergrondservice mislukt. Controleer de Android-instellingen.", false))
+
+    private fun finish(snapshot: Map<*, *>) {
+        if (MonitorBridge.service !== this) return
+        stopping = true
+        handler.removeCallbacksAndMessages(null)
+        MonitorBridge.publish(snapshot)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (MonitorBridge.service === this) {
+            MonitorBridge.service = null
+            if (MonitorBridge.last?.get("running") == true) {
+                MonitorBridge.publish(state("idle", "Android heeft de monitor gestopt.", false))
+            }
+        }
+        if (wifi?.isHeld == true) wifi?.release()
+        if (awake?.isHeld == true) awake?.release()
+        worker?.setMethodCallHandler(null)
+        engine?.destroy()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun notification(snapshot: Map<*, *>): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        fun action(name: String, offer: Int, label: String): Notification.Action {
+            val intent = Intent(this, MonitorService::class.java).setAction(name)
+                .putExtra("owner", identity).putExtra("offer", offer)
+            val pending = PendingIntent.getService(this, offer, intent, flags)
+            return Notification.Action.Builder(null, label, pending).build()
+        }
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
+            else Notification.Builder(this)
+        builder.setSmallIcon(R.drawable.ic_monitor)
+            .setContentTitle("CastSkip · ${snapshot["title"]}")
+            .setContentText(snapshot["detail"] as? String)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setShowWhen(false)
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        (snapshot["offer"] as? Int)?.let { builder.addAction(action("skip", it, "Overslaan")) }
+        builder.addAction(action("stop", 0, "Stop"))
+        return builder.build()
+    }
+}
