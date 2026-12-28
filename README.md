@@ -1,6 +1,6 @@
 # CastSkip voor Android
 
-CastSkip 0.2.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
+CastSkip 0.3.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
 
 **Experimenteel.** Een skipsignaal vereist `onAdStateChange` met expliciet `isSkipEnabled=true`. Een verzonden verzoek telt pas bij HTTP 2xx. Er is geen betrouwbaar bewijs van het resultaat op de tv. Controleer dit zelf. De werking op een Chromecast v3 en op OxygenOS 16 is nog niet aangetoond.
 
@@ -14,13 +14,31 @@ CastSkip 0.2.0 bedient de gewone overslaanknop van een **bestaande** YouTube-ses
 ## Eerste meting
 
 - Zet telefoon en Chromecast op hetzelfde vertrouwde netwerk. Gastnetwerken, clientisolatie of VPN kunnen lokale toegang blokkeren.
-- Start YouTube op de Chromecast. Tik in CastSkip op **Chromecast** en controleer het IPv4-adres. Standaard is dit `10.0.0.2`. Alleen privé-adressen binnen 10/8, 172.16/12 en 192.168/16 zijn toegestaan.
+- Tik op **Chromecast zoeken**. Android zoekt zes seconden via mDNS. Kies je eigen apparaat op naam en IP. Ontbreekt het in de lijst? Tik op **Chromecast** om het IPv4-adres handmatig in te voeren. Standaard staat hier `10.0.0.2`. Start daarna YouTube op die Chromecast. Alleen privé-adressen binnen 10/8, 172.16/12 en 192.168/16 zijn toegestaan.
 - Zet eerst **Diagnosemodus** aan en tik op **Start monitor**. Geef toestemming voor meldingen. Diagnose schakelt automatisch overslaan uit en blokkeert ook handmatige opdrachten. Kijk of de logregel met `isSkipEnabled=true` samenvalt met de echte knop op de tv.
 - Zet diagnose uit en wacht op een **nieuw** signaal voor **Nu overslaan** of de actie **Overslaan** in de melding. Automatisch overslaan is standaard uit. Test het pas na de handmatige controle.
-- **Stop** in de melding of **Stop monitor** beëindigt alleen CastSkip. De app start of stopt geen Cast-app, wijzigt geen wachtrij en verstuurt geen play-, pause- of seek-opdrachten.
+- **Stop** in de melding of **Stop monitor** beëindigt alleen CastSkip. De app start of stopt geen Cast-app. In de standaardmodus blijft de wachtrij ongemoeid.
 - Het logboek bewaart maximaal 40 regels in het geheugen. Kopiëren plaatst ze op het systeemklembord. Er is geen uploadfunctie. Instellingen werken offline, voor een Lounge-sessie is internet nodig.
 
-### OxygenOS 16 en Android 16
+## Herlaadtruc en SponsorBlock
+
+Open **Herlaadtruc en SponsorBlock** op het hoofdscherm of tik rechtsboven op **Instellingen**. Beide functies staan standaard uit, werken onafhankelijk van **Automatisch overslaan** en zijn geblokkeerd tijdens diagnose. De keuze wordt lokaal bewaard. Je kunt beide functies tijdens het kijken aanpassen.
+
+### Herlaadtruc bij reclame
+
+Zet de schakelaar aan en kies een wachttijd van 1 tot 30 seconden. De standaard is **1 seconde** vanaf de detectie van actieve reclame, ook als skipgegevens ontbreken. Bij een expliciet skipsignaal krijgt de gewone knop voorrang. Zet ook **Automatisch overslaan** aan als je die knop automatisch wilt laten bedienen.
+
+De app probeert dezelfde video op de onthouden positie te herladen. Dat gebeurt hoogstens één keer per herkend reclameblok en één keer per minuut. Zonder recente positie, bijvoorbeeld bij reclame vóór de eerste videobeelden, gebeurt er niets. Een bekende afspeellijst en index worden meegegeven. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
+
+### SponsorBlock
+
+Kies welke delen van de video je wilt overslaan. Alleen **Sponsoring** is vooraf geselecteerd. Je kunt ook eigen promotie, like- en abonneerverzoeken, intro’s, outro’s, vooruitblikken en niet-muzikale delen kiezen. Zonder categorie worden geen segmenten opgehaald. Bij een passend segment vraagt CastSkip de ontvanger om naar het einde te springen. Een ontbrekend segment of een storing bij SponsorBlock laat de gewone monitor doorwerken.
+
+Na inschakelen ontvangt [SponsorBlock](https://sponsor.ajay.app/) via HTTPS je openbare IP-adres, categorieën en de eerste vijf hexadecimale tekens van de SHA-256-hash van de video-ID. De volledige ID wordt lokaal vergeleken. De verkorte hash kan de video nog steeds herkenbaar maken. CastSkip verstuurt geen kijkbevestigingen naar SponsorBlock. De segmentgegevens zijn van de SponsorBlock-gemeenschap onder [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+Het hoofdscherm telt gewone skipverzoeken, herlaadverzoeken en SponsorBlock-verzoeken apart. Een statusopvraag telt niet mee. Controleer het effect van elk verzoek op de tv.
+
+## OxygenOS 16 en Android 16
 
 Ga via **Instellingen → Android-instellingen** naar de app-info. Sta meldingen en zo nodig onder **Batterijgebruik** achtergrondactiviteit toe. De benamingen verschillen per firmware. Eventueel kun je CastSkip in Recente apps vergrendelen. Bij een actieve monitor gebruikt Android een `connectedDevice`-voorgrondservice. De wake- en wifi-lock kosten energie. Stop de monitor na gebruik. Android kan de melding verbergen of de service beëindigen. Geforceerd stoppen en opnieuw opstarten van de telefoon vereisen opnieuw **Start monitor**.
 
@@ -66,7 +84,7 @@ Vul bij [Settings → Secrets and variables → Actions](https://github.com/Stij
 | `CASTSKIP_KEY_ALIAS` | Alias van je sleutel, in het voorbeeld `castskip` |
 | `CASTSKIP_KEY_PASSWORD` | Sleutelwachtwoord |
 
-Op main en bij een passende versietag zoals `v0.2.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
+Op main en bij een passende versietag zoals `v0.3.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
 
 Voor lokale releases stel je `CASTSKIP_KEYSTORE_PATH` in op het absolute pad en lever je de drie andere waarden via de procesomgeving aan. Gebruik `flutter build apk --release --target-platform android-arm64 --build-number 1001` met een voor jouw installatie passend nummer. Resultaat bij geldige ondertekening is `build/app/outputs/flutter-apk/app-release.apk`. Zonder sleutel is een lokale release niet ondertekend. Commit nooit je sleutel of geheime waarden.
 

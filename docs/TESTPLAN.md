@@ -1,6 +1,6 @@
 # Teststatus en acceptatie
 
-## Stand van 0.2.0
+## Stand van 0.3.0
 
 | Onderdeel | Geïmplementeerd | Mocktest | Android-build | Hardware | Experimenteel |
 |---|---|---|---|---|---|
@@ -10,10 +10,13 @@
 | Stop, IP-wijziging en opnieuw koppelen | Ja | Ja | Ja | Open | Ja |
 | Thema, IP, logboek en servicebediening | Ja | Flutter-widgets en nagebootst platformkanaal | Ja | Open | Nee |
 | Service, locks en meldingsacties | Ja | Alleen de Flutter-kant | Ja | Open | Ja |
+| Chromecast zoeken en kiezen | Ja | Gesimuleerd platformkanaal, selectie, duplicaten, geen resultaten | Ja | NSD open | Ja |
+| Herlaadtruc | Ja | Timer, positie, lijst, wijzigingen, limieten en skipvoorrang | Ja | Open | Ja |
+| SponsorBlock | Ja | Hashprefix, categorieën, grenzen, seek, fouten en annuleren | Ja | API en tv open | Ja |
 | Vaste releasehandtekening | Configureerbaar | Lokale tijdelijke testsleutel | Ja | Update open | Sleutel vereist |
 | Bevestigde tv-skip | Geen betrouwbare bron bekend | Geen | Geen | Open | Ja |
 
-Lokale controles omvatten opmaak, Flutter-analyse, 24 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
+Lokale controles omvatten opmaak, Flutter-analyse, 41 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
 
 ## Praktijkproef met OnePlus 11 en Chromecast v3
 
@@ -28,11 +31,17 @@ Noteer per proef de build, OxygenOS-versie, ontvangerfirmware, tijd, waargenomen
 7. Stop vanuit de melding, controleer of de melding verdwijnt en de UI synchroniseert. Controleer zo nodig met `adb shell dumpsys activity services` en `adb shell dumpsys power` of de service en de CastSkip-lock weg zijn. Test geforceerd stoppen apart.
 8. Installeer twee opeenvolgende **release**-builds met dezelfde persoonlijke sleutel via `adb install -r` of de normale pakketinstaller. Controleer dat het IP en de voorkeuren behouden blijven.
 
+## Nieuwe praktijktests voor 0.3.0
+
+- **Zoeken.** Kies op hetzelfde wifi-netwerk **Chromecast zoeken** en vergelijk naam en adres met de router. Probeer meerdere apparaten, afbreken, opnieuw zoeken, een gastnetwerk en handmatig invoeren. Bij een ander gekozen IP hoort de monitor opnieuw te koppelen.
+- **Herlaadtruc.** Gebruik een vervangbare afspeellijst. Begin met 1 seconde, herhaal met 10 seconden en verkort tijdens een blok. Vergelijk de positie vóór reclame en na herladen, de wachtrij en het aantal pogingen. Test zonder skipgegevens, met een gewone skip, vóór de eerste videopositie, bij twee reclameblokken binnen één minuut en na een korte verbindingsonderbreking. Noteer of opnieuw reclame verschijnt.
+- **SponsorBlock.** Gebruik een video met bekende sponsor- en introsegmenten. Controleer eerst alleen Sponsoring, daarna ook Intro. Vergelijk de werkelijke sprong met de eindtijd. Pauzeer, spoel terug en wissel van video terwijl de gegevens worden opgehaald. Test zonder categorie en zonder bereik van sponsor.ajay.app. Controleer dat gewone skips blijven werken.
+- **Samenloop.** Zet beide opties aan. Test diagnose, handmatige en automatische skip, uitzetten tijdens de wachttijd, een gesloten scherm en Stop. Controleer per soort of de teller alleen geslaagde HTTP-verzoeken bevat. Controleer na opnieuw openen of de instellingen behouden blijven.
+
 ## Uitgesteld tot na acceptatie
 
 Er zijn geen verborgen proefcommando's of lege knoppen. Voor een volgende versie zijn dit de voorwaarden voordat een optionele functie wordt aangezet.
 
-- SponsorBlock vereist expliciete toestemming per categorie, actuele video-identiteit en tests met verouderde segmenten, geldige grenzen en seek-ondersteuning.
 - Autoplay vereist aantoonbaar lege wachtrij, ondersteunde bediening en toestemming. Test dat bestaande afspeellijsten ongemoeid blijven.
-- mDNS en Android TV vereisen aparte permissie- en compatibiliteitstests. Behoud de handmatige IP-route.
+- Android TV vereist aparte compatibiliteitstests. Behoud de handmatige IP-route.
 - iOS heeft een platformadapter nodig met een afzonderlijk onderzoek naar achtergrondtijd en distributie. Een fysieke knop vereist geauthenticeerde lokale bediening en dezelfde aanbodcontrole.
