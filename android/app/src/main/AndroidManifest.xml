@@ -9,7 +9,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:label="CastSkip"
+        android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@drawable/ic_launcher">
         <service android:name=".MonitorService"

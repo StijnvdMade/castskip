@@ -78,16 +78,18 @@ jobs:
           echo "signed=yes" >> "$GITHUB_OUTPUT"
       - name: Aparte ARM64-testbuild
         if: steps.signing.outputs.signed != 'yes'
-        run: flutter build apk --no-pub --debug --target-platform android-arm64 --build-number "$BUILD"
+        env:
+          CASTSKIP_TEST_APK: "true"
+        run: flutter build apk --no-pub --release --target-platform android-arm64 --build-number "$BUILD"
       - name: Controleer APK
         env:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          mode=debug
+          mode=test
           package=nl.steen.castskip.test
           if [[ "$SIGNED" == yes ]]; then mode=release; package=nl.steen.castskip; fi
           file="CastSkip-$VERSION-$BUILD-$mode-arm64-${GITHUB_SHA:0:8}.apk"
-          cp "build/app/outputs/flutter-apk/app-$mode.apk" "$file"
+          cp "build/app/outputs/flutter-apk/app-release.apk" "$file"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify --verbose "$file"
           "$tools/aapt" dump badging "$file" > "$RUNNER_TEMP/badging"
@@ -113,7 +115,7 @@ jobs:
           tag="v$VERSION-build.$BUILD"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           notes="Experimentele Lounge-ondersteuning. Controleer het resultaat op de tv."
-          if [[ "$MODE" == debug ]]; then
+          if [[ "$MODE" == test ]]; then
             notes="Test-APK met tijdelijke debughandtekening en apart pakket. Updates zijn niet gegarandeerd. $notes"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then

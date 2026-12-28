@@ -6,6 +6,9 @@ plugins {
 
 val keyFile = System.getenv("CASTSKIP_KEYSTORE_PATH")
 
+val testApk = System.getenv("CASTSKIP_TEST_APK") == "true"
+require(!testApk || keyFile == null) { "A test APK cannot use the personal signing key." }
+
 android {
     namespace = "nl.steen.castskip"
     compileSdk = flutter.compileSdkVersion
@@ -18,6 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "nl.steen.castskip"
+        manifestPlaceholders["appLabel"] = "CastSkip"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -38,9 +42,17 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".test"
+            manifestPlaceholders["appLabel"] = "CastSkip Test"
         }
         release {
-            if (keyFile != null) signingConfig = signingConfigs.getByName("personal")
+            if (testApk) {
+                // Compact AOT builds for sideload testing, isolated from the real app.
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["appLabel"] = "CastSkip Test"
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (keyFile != null) {
+                signingConfig = signingConfigs.getByName("personal")
+            }
         }
     }
 }
