@@ -32,34 +32,28 @@ abstract interface class CastWire {
 }
 
 class TlsWire implements CastWire {
-  ConnectionTask<Socket>? _connecting;
-  Socket? _raw;
+  ConnectionTask<SecureSocket>? _connecting;
   SecureSocket? _secure;
   bool _closed = false;
 
   @override
   Future<Stream<CastMessage>> open(String ip) async {
     if (!Settings.validIp(ip) || _closed) throw const SocketException('LAN');
-    final task = _connecting = await Socket.startConnect(
+    // A Cast receiver presents a self-signed certificate. Restrict the
+    // exception to this connection to the validated literal LAN address.
+    // SecureSocket.secure would detach its input Socket before validation.
+    final task = _connecting = await SecureSocket.startConnect(
       InternetAddress(ip),
       8009,
+      onBadCertificate: (_) => !_closed,
     );
     if (_closed) task.cancel();
-    final socket = _raw = await task.socket;
-    if (_closed) {
-      socket.destroy();
+    final tls = _secure = await task.socket;
+    _connecting = null;
+    if (_closed || tls.remoteAddress.address != ip || tls.remotePort != 8009) {
+      tls.destroy();
       throw const SocketException('LAN');
     }
-    _connecting = null;
-    // Cast devices present self-signed certificates. Never share this
-    // exception with the HTTPS client or a hostname resolved through DNS.
-    final tls = _secure = await SecureSocket.secure(
-      socket,
-      host: ip,
-      onBadCertificate: (_) =>
-          socket.remoteAddress.address == ip && socket.remotePort == 8009,
-    );
-    if (_closed) tls.destroy();
     return CastMessage.frames(tls);
   }
 
@@ -71,7 +65,6 @@ class TlsWire implements CastWire {
     _closed = true;
     _connecting?.cancel();
     _secure?.destroy();
-    if (_secure == null) _raw?.destroy();
   }
 }
 
