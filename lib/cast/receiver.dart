@@ -1,0 +1,248 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import '../monitor/model.dart';
+import 'codec.dart';
+
+const receiverNs = 'urn:x-cast:com.google.cast.receiver';
+const connectionNs = 'urn:x-cast:com.google.cast.tp.connection';
+const heartbeatNs = 'urn:x-cast:com.google.cast.tp.heartbeat';
+const mdxNs = 'urn:x-cast:com.google.youtube.mdx';
+const _receiver = 'receiver-0';
+const _timeout = Duration(seconds: 10);
+
+class SessionChanged implements Exception {}
+
+class MissingMdx implements Exception {}
+
+abstract interface class CastLink {
+  Future<void> watch(
+    String ip,
+    void Function(Phase) phase,
+    void Function(String) ready,
+  );
+  void close();
+}
+
+abstract interface class CastWire {
+  Future<Stream<CastMessage>> open(String ip);
+  void send(CastMessage message);
+  void close();
+}
+
+class TlsWire implements CastWire {
+  ConnectionTask<Socket>? _connecting;
+  Socket? _raw;
+  SecureSocket? _secure;
+  bool _closed = false;
+
+  @override
+  Future<Stream<CastMessage>> open(String ip) async {
+    if (!Settings.validIp(ip) || _closed) throw const SocketException('LAN');
+    final task = _connecting = await Socket.startConnect(
+      InternetAddress(ip),
+      8009,
+    );
+    if (_closed) task.cancel();
+    final socket = _raw = await task.socket;
+    if (_closed) {
+      socket.destroy();
+      throw const SocketException('LAN');
+    }
+    _connecting = null;
+    // Cast devices present self-signed certificates. Never share this
+    // exception with the HTTPS client or a hostname resolved through DNS.
+    final tls = _secure = await SecureSocket.secure(
+      socket,
+      host: ip,
+      onBadCertificate: (_) =>
+          socket.remoteAddress.address == ip && socket.remotePort == 8009,
+    );
+    if (_closed) tls.destroy();
+    return CastMessage.frames(tls);
+  }
+
+  @override
+  void send(CastMessage message) => _secure?.add(message.encode());
+
+  @override
+  void close() {
+    _closed = true;
+    _connecting?.cancel();
+    _secure?.destroy();
+    if (_secure == null) _raw?.destroy();
+  }
+}
+
+/// One Cast connection per attempt. Never launches or stops an application.
+class Receiver implements CastLink {
+  Receiver({CastWire? wire}) : _wire = wire ?? TlsWire();
+  final CastWire _wire;
+  final sender = 'sender-${Random.secure().nextInt(1 << 30)}';
+  final _done = Completer<void>();
+  Timer? _heartbeat, _response, _mdxTimeout;
+  StreamSubscription<CastMessage>? _messages;
+  int _request = 0;
+  String? _transport, _session, _screen;
+  bool _awaitingPong = false;
+  late void Function(Phase) _phase;
+  late void Function(String) _ready;
+
+  @override
+  Future<void> watch(
+    String ip,
+    void Function(Phase) phase,
+    void Function(String) ready,
+  ) async {
+    _phase = phase;
+    _ready = ready;
+    final stream = await _wire.open(ip).timeout(_timeout);
+    if (_done.isCompleted) return;
+    _messages = stream.listen(
+      (message) {
+        try {
+          _handle(message);
+        } catch (error) {
+          _fail(error);
+        }
+      },
+      onDone: () => _fail(const SocketException('Cast')),
+      onError: _fail,
+    );
+    try {
+      _connect(_receiver);
+      _status();
+      _heartbeat = Timer.periodic(const Duration(seconds: 8), (timer) {
+        try {
+          if (_awaitingPong) throw TimeoutException('PONG');
+          _awaitingPong = true;
+          _send(_receiver, heartbeatNs, 'PING');
+          if (_response == null) _status();
+          if (_screen != null && timer.tick % 3 == 0) _askMdx();
+        } catch (error) {
+          _fail(error);
+        }
+      });
+    } catch (error) {
+      _fail(error);
+    }
+    return _done.future;
+  }
+
+  void _fail(Object error) {
+    if (!_done.isCompleted) _done.completeError(error);
+  }
+
+  void _send(
+    String destination,
+    String ns,
+    String type, [
+    Map<String, Object> fields = const {},
+  ]) {
+    if (!_done.isCompleted) {
+      _wire.send(
+        CastMessage(sender, destination, ns, {'type': type, ...fields}),
+      );
+    }
+  }
+
+  void _connect(String id) =>
+      _send(id, connectionNs, 'CONNECT', {'origin': <String, Object>{}});
+  void _status() {
+    _response = Timer(_timeout, () => _fail(TimeoutException('GET_STATUS')));
+    _send(_receiver, receiverNs, 'GET_STATUS', {'requestId': ++_request});
+  }
+
+  void _askMdx() {
+    _mdxTimeout = Timer(_timeout, () => _fail(TimeoutException('MDX')));
+    _send(_transport!, mdxNs, 'getMdxSessionStatus', {'requestId': ++_request});
+  }
+
+  void _handle(CastMessage message) {
+    if (_done.isCompleted ||
+        (message.destination != sender && message.destination != '*')) {
+      return;
+    }
+    final source = message.source;
+    if (source != _receiver && source != _transport) return;
+    final payload = message.payload;
+    final type = payload['type'];
+    if (message.namespace == heartbeatNs) {
+      if (type == 'PING') _send(source, heartbeatNs, 'PONG');
+      if (type == 'PONG' && source == _receiver) _awaitingPong = false;
+    } else if (message.namespace == connectionNs && type == 'CLOSE') {
+      throw const SocketException('CLOSE');
+    } else if (message.namespace == receiverNs &&
+        source == _receiver &&
+        type == 'RECEIVER_STATUS') {
+      final status = payload['status'];
+      if (status is! Map) throw const FormatException('Cast-status');
+      _response?.cancel();
+      _response = null;
+      final apps = status['applications'] ?? [];
+      if (apps is! List) throw const FormatException('Cast-apps');
+      final app = apps
+          .whereType<Map>()
+          .where(
+            (entry) =>
+                entry['appId'] == '233637DE' ||
+                entry['universalAppId'] == '233637DE',
+          )
+          .firstOrNull;
+      if (app == null) {
+        if (_transport != null) throw SessionChanged();
+        _phase(Phase.waiting);
+        return;
+      }
+      final ns = app['namespaces'];
+      if (ns != null &&
+          (ns is! List ||
+              !ns.whereType<Map>().any((e) => e['name'] == mdxNs))) {
+        throw MissingMdx();
+      }
+      final target = app['transportId'];
+      final session = app['sessionId'];
+      if (target is! String ||
+          target.isEmpty ||
+          target == _receiver ||
+          (session != null && session is! String)) {
+        throw const FormatException('Cast-transport');
+      }
+      if (_transport != null) {
+        if (target != _transport || session != _session) throw SessionChanged();
+        return;
+      }
+      _transport = target;
+      _session = session as String?;
+      _phase(Phase.mdx);
+      _connect(target);
+      _askMdx();
+    } else if (message.namespace == mdxNs &&
+        source == _transport &&
+        type == 'mdxSessionStatus') {
+      final data = payload['data'];
+      final id = data is Map ? data['screenId'] : null;
+      if (id is! String || id.trim().isEmpty || id.length > 512) {
+        throw MissingMdx();
+      }
+      _mdxTimeout?.cancel();
+      if (_screen == null) {
+        _screen = id;
+        _ready(id);
+      } else if (id != _screen) {
+        throw SessionChanged();
+      }
+    }
+  }
+
+  @override
+  void close() {
+    _heartbeat?.cancel();
+    _response?.cancel();
+    _mdxTimeout?.cancel();
+    unawaited(_messages?.cancel());
+    _wire.close();
+    if (!_done.isCompleted) _done.complete();
+  }
+}
