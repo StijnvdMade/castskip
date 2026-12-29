@@ -26,6 +26,8 @@ void main() {
           switch (call.method) {
             case 'restore':
               return {'settings': settings.toMap(), 'state': initial.toMap()};
+            case 'media':
+              return true;
             case 'discover':
               return devices;
             case 'permission':
@@ -194,6 +196,12 @@ void main() {
       await t.tap(find.text('3 s').hitTestable().last);
       await t.pumpAndSettle();
       expect(settings.delay, 3);
+      await t.ensureVisible(find.text('1 poging').hitTestable());
+      await t.tap(find.text('1 poging').hitTestable());
+      await t.pumpAndSettle();
+      await t.tap(find.text('3 pogingen').hitTestable().last);
+      await t.pumpAndSettle();
+      expect(settings.attempts, 3);
       await t.ensureVisible(find.text('SponsorBlock'));
       await t.pumpAndSettle();
       await t.tap(find.text('SponsorBlock'));
@@ -210,4 +218,90 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'media controls on a compact screen, seek and volume send once on release',
+    (t) async {
+      initial = const Snapshot(
+        phase: Phase.monitoring,
+        media: MediaStatus(
+          revision: 12,
+          hasVideo: true,
+          seconds: 37,
+          duration: 123,
+          playing: false,
+          volume: (level: .45, muted: false),
+        ),
+      );
+      await launch(t, size: const Size(320, 800));
+      expect(find.text('0:37 / 2:03'), findsOneWidget);
+      expect(find.text('45%'), findsOneWidget);
+      await t.tap(find.byTooltip('Afspelen'));
+      await t.pumpAndSettle();
+      expect(calls.last.arguments, {
+        'revision': 12,
+        'key': 'play',
+        'value': null,
+      });
+      await t.tap(find.byTooltip('10 seconden vooruit'));
+      await t.pumpAndSettle();
+      expect(calls.last.arguments, {
+        'revision': 12,
+        'key': 'seek',
+        'value': 47.0,
+      });
+      await t.tap(find.byTooltip('Dempen'));
+      await t.pumpAndSettle();
+      expect(calls.last.arguments, {
+        'revision': 12,
+        'key': 'mute',
+        'value': true,
+      });
+      for (final (index, key) in [(0, 'seek'), (1, 'volume')]) {
+        final slider = find.byType(Slider).at(index);
+        await t.ensureVisible(slider);
+        final total = calls.length;
+        await t.drag(slider, const Offset(22, 0));
+        await t.pumpAndSettle();
+        expect(calls.length, total + 1);
+        expect(calls.last.arguments['key'], key);
+      }
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets('no time controls during ads, volume remains available', (
+    t,
+  ) async {
+    initial = const Snapshot(
+      phase: Phase.monitoring,
+      media: MediaStatus(
+        revision: 2,
+        hasVideo: true,
+        ad: true,
+        volume: (level: .4, muted: true),
+      ),
+    );
+    await launch(t);
+    expect(find.byTooltip('Afspelen'), findsNothing);
+    expect(find.byTooltip('Geluid aan'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
+  });
+  testWidgets('settings expose author and GitHub links', (t) async {
+    await launch(t);
+    await t.tap(find.byTooltip('Instellingen'));
+    await t.pumpAndSettle();
+    for (final (title, link) in [
+      ('GitHub-repository', 'repo'),
+      ('Alle releases en APK’s', 'releases'),
+      ('Stijn van der Made · LinkedIn', 'linkedin'),
+    ]) {
+      final target = find.text(title);
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+      expect(calls.last.method, 'openLink');
+      expect(calls.last.arguments, link);
+    }
+  });
 }

@@ -13,13 +13,24 @@ import 'package:flutter_test/flutter_test.dart';
 
 class CastStub implements CastLink {
   final done = Completer<void>();
+  double? volume;
+  bool? mute;
+  @override
+  bool setVolume({double? level, bool? muted}) {
+    volume = level;
+    mute = muted;
+    return !closed;
+  }
+
   bool closed = false;
   @override
   Future<void> watch(
     String ip,
     void Function(Phase) phase,
-    void Function(String) ready,
-  ) {
+    void Function(String) ready, {
+    void Function(CastVolume?)? onVolume,
+  }) {
+    onVolume?.call((level: .4, muted: false));
     phase(Phase.mdx);
     ready('secret');
     return done.future;

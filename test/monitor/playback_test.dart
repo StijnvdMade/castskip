@@ -240,7 +240,7 @@ void main() {
         now: () => now,
         castFactory: CastStub.new,
         loungeFactory: (_) => session,
-        initialCooldown: const Duration(seconds: 24),
+        initialCooldowns: const [Duration(seconds: 24)],
       );
       service.start(standard);
       await t.pump();
@@ -431,6 +431,229 @@ void main() {
       await t.pump(now);
       expect(session.commands, isEmpty);
       expect(monitor.state.running, isTrue);
+      monitor.stop();
+    },
+  );
+  test('retry preferences migrate, persist and reject invalid values', () {
+    expect(Settings.from({}).attempts, 1);
+    expect(Settings.from(standard.copyWith(attempts: 3).toMap()).attempts, 3);
+    for (final value in [-1, 0, 6, '3', null]) {
+      expect(Settings.from({'attempts': value}).attempts, 1);
+    }
+  });
+
+  test('first ad survives buffering, partial skip data and metadata', () {
+    player.apply([content(position: 60)]);
+    now = const Duration(seconds: 6);
+    player.apply([
+      VideoUpdate({'state': '3'}, identified: false),
+      AdUpdate.read({'adState': '3'}),
+      AdUpdate.read({
+        'contentVideoId': id,
+        'currentTime': '0',
+      }, adPlaying: true),
+      AdUpdate.read({'isSkipEnabled': false}),
+      VideoUpdate({'videoId': id}, identified: true),
+    ]);
+    expect(player.takeReload(1), isNull);
+    now += const Duration(seconds: 1);
+    expect(player.takeReload(1)!.fields['_currentTime'], '66');
+    expect(player.takeReload(1), isNull);
+  });
+
+  test('first pre-roll requires a reported content position, even at zero', () {
+    player.apply([content(state: 5, position: 0), active]);
+    now += const Duration(seconds: 1);
+    expect(player.takeReload(1)!.fields['_currentTime'], '0');
+    player = Playback(() => now);
+    player.apply([
+      AdUpdate.read({'contentVideoId': id, 'adState': 1, 'currentTime': 10}),
+    ]);
+    now += const Duration(seconds: 1);
+    expect(player.takeReload(1), isNull);
+  });
+
+  test(
+    'three attempts need new active signals, preserve time and stop at limit',
+    () {
+      player.apply([content(position: 65), active]);
+      now += const Duration(seconds: 1);
+      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
+      now += const Duration(seconds: 4);
+      expect(player.takeReload(1, limit: 3), isNull);
+      player.apply([active]);
+      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
+      now += const Duration(seconds: 1);
+      player.apply([active]);
+      expect(player.takeReload(1, limit: 3), isNull);
+      now += const Duration(seconds: 2);
+      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
+      now += const Duration(seconds: 4);
+      player.apply([active]);
+      expect(player.takeReload(1, limit: 3), isNull);
+      expect(player.attempts, 3);
+    },
+  );
+
+  test('a skip offer supersedes retries even after an earlier reload', () {
+    player.apply([content(), active]);
+    now += const Duration(seconds: 1);
+    expect(player.takeReload(1, limit: 3), isNotNull);
+    now += const Duration(seconds: 4);
+    player.apply([
+      AdUpdate.read({'isSkipEnabled': true}),
+      active,
+    ]);
+    expect(player.takeReload(1, limit: 3), isNull);
+  });
+
+  testWidgets('reloads obey rolling minute quota across different breaks', (
+    t,
+  ) async {
+    session = Session([content(), active]);
+    monitor.start(standard.copyWith(attempts: 3));
+    await t.pump();
+    for (var i = 0; i < 4; i++) {
+      now += const Duration(seconds: 1);
+      await t.pump(const Duration(seconds: 1));
+      expect(monitor.state.reloads, i < 3 ? i + 1 : 3);
+      now += const Duration(seconds: 3);
+      session.events.add([end, content(), active]);
+      await t.pump(const Duration(milliseconds: 400));
+    }
+    monitor.stop();
+  });
+
+  testWidgets(
+    'a verified early resume triggers one correction outside skip totals',
+    (t) async {
+      session = Session([content(position: 65), active]);
+      monitor.start(standard);
+      await t.pump();
+      now += const Duration(seconds: 1);
+      await t.pump(now);
+      expect(session.commands.single.action, Action.reload);
+      session.events.add([end, content(position: 58)]);
+      await t.pump();
+      expect(session.commands.last.action, Action.correct);
+      expect(session.commands.last.fields['_newTime'], '65.0');
+      expect(monitor.state.sent, 1);
+      expect(monitor.state.seeks, 0);
+      session.events.add([content(position: 58)]);
+      await t.pump(const Duration(seconds: 1));
+      expect(
+        session.commands.where((c) => c.action == Action.correct),
+        hasLength(1),
+      );
+      monitor.stop();
+    },
+  );
+
+  test('no forced jump with a changed ID, paused, anonymous, late or distant position', () {
+    for (final update in [
+      content(video: other, position: 58),
+      content(position: 58, state: 2),
+      content(position: 30),
+      content(position: 64),
+      content(position: 70),
+      VideoUpdate({
+        'state': '1',
+        'currentTime': 58,
+        'duration': 120,
+      }, identified: false),
+    ]) {
+      player = Playback(() => now)..apply([content(position: 65), active]);
+      now += const Duration(seconds: 1);
+      player.takeReload(1);
+      player.apply([update]);
+      expect(player.takeCorrection(), isNull);
+    }
+    now += const Duration(seconds: 16);
+    player.apply([content(position: 58)]);
+    expect(player.takeCorrection(), isNull);
+  });
+
+  testWidgets(
+    'manual commands require the matching video and are excluded from skip totals',
+    (t) async {
+      session = Session([content()]);
+      monitor.start(const Settings());
+      await t.pump();
+      final rev = monitor.state.media!.revision;
+      Future<bool> send(String key, [Object? value]) =>
+          monitor.media({'key': key, 'value': value, 'revision': rev});
+      for (final value in [-2, 120, '1', double.nan, double.infinity]) {
+        expect(await send('seek', value), isFalse);
+      }
+      expect(await send('seek', 20.5), isTrue);
+      expect(session.commands.single.fields, {
+        '__sc': 'seekTo',
+        '_newTime': '20.5',
+      });
+      for (final key in ['play', 'pause', 'previous', 'next']) {
+        session.events.add([content(state: key == 'play' ? 2 : 1)]);
+        await t.pump(const Duration(milliseconds: 400));
+        expect(await send(key), isTrue);
+        expect(session.commands.last.fields['__sc'], key);
+      }
+      expect(monitor.state.sent, 0);
+      session.events.add([content(video: other)]);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(await send('pause'), isFalse);
+      expect(await send('volume', .4), isFalse);
+      monitor.stop();
+    },
+  );
+
+  testWidgets(
+    'volume and mute go to Cast only, diagnosis blocks all controls',
+    (t) async {
+      session = Session([content()]);
+      final cast = CastStub();
+      final service = Monitor(
+        (_) {},
+        castFactory: () => cast,
+        loungeFactory: (_) => session,
+      );
+      service.start(const Settings());
+      await t.pump();
+      Future<bool> send(String key, Object? value) => service.media({
+        'key': key,
+        'value': value,
+        'revision': service.state.media?.revision,
+      });
+      expect(await send('volume', 2), isFalse);
+      expect(await send('volume', .7), isTrue);
+      expect(cast.volume, .7);
+      expect(await send('mute', true), isTrue);
+      expect(cast.mute, isTrue);
+      session.events.add([active]);
+      await t.pump();
+      expect(await send('seek', 40), isFalse);
+      service.configure(const Settings(diagnosis: true));
+      expect(await send('mute', false), isFalse);
+      expect(await send('volume', .4), isFalse);
+      service.visible(true);
+      await t.pump(const Duration(seconds: 10));
+      expect(session.commands, isEmpty);
+      service.stop();
+    },
+  );
+
+  testWidgets(
+    'visible manual controls request state and stop polling when hidden',
+    (t) async {
+      session = Session([]);
+      monitor.start(const Settings());
+      await t.pump();
+      expect(session.commands, isEmpty);
+      monitor.visible(true);
+      await t.pump();
+      expect(session.commands.single.action, Action.refresh);
+      monitor.visible(false);
+      now += const Duration(minutes: 1);
+      await t.pump(now);
+      expect(session.commands, hasLength(1));
       monitor.stop();
     },
   );

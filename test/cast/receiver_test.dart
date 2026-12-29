@@ -16,11 +16,12 @@ class Wire implements CastWire {
   @override
   void close() => inbox.close();
 
-  void status([String? transport]) {
+  void status([String? transport, Map? volume]) {
     inbox.add(
       CastMessage('receiver-0', '*', receiverNs, {
         'type': 'RECEIVER_STATUS',
         'status': {
+          'volume': ?volume,
           'applications': [
             {'appId': 'OTHER', 'displayName': 'YouTube'},
             if (transport != null)
@@ -87,7 +88,13 @@ void main() {
       final receiver = Receiver(wire: wire);
       final phases = <Phase>[];
       final screens = <String>[];
-      final watching = receiver.watch('10.0.0.2', phases.add, screens.add);
+      final volumes = <CastVolume?>[];
+      final watching = receiver.watch(
+        '10.0.0.2',
+        phases.add,
+        screens.add,
+        onVolume: volumes.add,
+      );
       await t.pump();
       expect(wire.sent.map((m) => m.payload['type']), [
         'CONNECT',
@@ -120,6 +127,29 @@ void main() {
       await t.pump();
       expect(wire.sent.last.payload['type'], 'PONG');
       expect(screens, ['active']);
+      expect(receiver.setVolume(level: .2), isFalse);
+      wire.status('active', {
+        'level': .6,
+        'muted': false,
+        'controlType': 'attenuation',
+      });
+      await t.pump();
+      expect(volumes.single, (level: .6, muted: false));
+      expect(receiver.setVolume(level: double.nan), isFalse);
+      expect(receiver.setVolume(level: .3), isTrue);
+      expect(wire.sent.last.destination, 'receiver-0');
+      expect(wire.sent.last.namespace, receiverNs);
+      expect(wire.sent.last.payload['type'], 'SET_VOLUME');
+      expect(wire.sent.last.payload['volume'], {'level': .3});
+      expect(receiver.setVolume(muted: true), isTrue);
+      expect(wire.sent.last.payload['volume'], {'muted': true});
+      wire.status('active', {
+        'level': 1,
+        'muted': false,
+        'controlType': 'fixed',
+      });
+      await t.pump();
+      expect(receiver.setVolume(level: .4), isFalse);
       final changed = expectLater(watching, throwsA(isA<SessionChanged>()));
       wire.status('replacement');
       await t.pump();
