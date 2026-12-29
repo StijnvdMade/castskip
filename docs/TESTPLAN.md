@@ -1,6 +1,6 @@
 # Teststatus en acceptatie
 
-## Stand van 0.4.0
+## Stand van 0.5.0
 
 | Onderdeel | Geïmplementeerd | Mocktest | Android-build | Hardware | Experimenteel |
 |---|---|---|---|---|---|
@@ -15,10 +15,14 @@
 | SponsorBlock | Ja | Hashprefix, categorieën, grenzen, seek, fouten en annuleren | Ja | API en tv open | Ja |
 | Handmatige mediabediening en volume | Ja | Widget, sessiewissel, Lounge en Cast-berichten | Ja | Open | Ja |
 | GitHub-updates en profiel | Ja | Releasefilter, versie, offline, melding en links | Ja | Android-browser open | Nee |
+| Herstel na herstart op 0:00 | Ja | Lege status, oude tijd, aparte ID en tijd, pauze en videowissel | Ja | Open | Ja |
+| Titel bij afspelen | Ja | Directe en late titel, lange titel | Ja | oEmbed en ontvanger open | Ja |
+| Optionele Autoplay | Ja | Lege wachtrij, wijziging, beperking en annulering | Ja | Open | Ja |
+| Alleen SponsorBlock | Ja | Modi, geblokkeerde acties, categorieën en tabletweergave | Ja | Tablet open | Nee |
 | Vaste releasehandtekening | Configureerbaar | Lokale tijdelijke testsleutel | Ja | Update open | Sleutel vereist |
 | Bevestigde tv-skip | Geen betrouwbare bron bekend | Geen | Geen | Open | Ja |
 
-Lokale controles omvatten opmaak, Flutter-analyse, 58 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
+Lokale controles omvatten opmaak, Flutter-analyse, 76 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
 
 ## Praktijkproef met OnePlus 11 en Chromecast v3
 
@@ -47,10 +51,16 @@ Noteer per proef de build, OxygenOS-versie, ontvangerfirmware, tijd, waargenomen
 - Test bij laag volume de schuif, dempen en het herstellen van het geluid. Controleer of de app reageert als een andere telefoon het volume verandert. Herhaal met actieve reclame en diagnose.
 - Open LinkedIn, de repository en de releases onder Instellingen. Controleer handmatig online en offline. Vergelijk na een volgende publicatie de banner met de echte buildnummers. Uitzetten van de automatische controle mag handmatig controleren niet blokkeren.
 
+## Praktijkproef voor 0.5.0
+
+- **Hervatpositie.** Gebruik een langere video en noteer de tijd voordat een reclame verschijnt. Vergelijk bij een terugval naar het begin de logregel Hervatcorrectie met het werkelijke resultaat. Herhaal met twee advertenties, een tijdelijke laadstatus en een pauze of handmatige sprong. Test ook met SponsorBlock en een intro vanaf 0:00. De intro mag het herstel niet onderbreken. Een andere video mag geen oude positie overnemen.
+- **Titel.** Controleer bij twee opeenvolgende video's, ook met lange titels, of de titel overeenkomt. Herhaal bij een ontbrekende titel, tijdens reclame en na wisselen van app. In de Cloud-omgeving gaf de netwerkproxy HTTP 403 bij een live oEmbed-test. De ontvangst via YouTube is nog onbevestigd.
+- **Autoplay.** Controleer met en zonder eigen volgende video. Voeg ook handmatig een video toe voordat de aanbeveling wordt verwerkt. Controleer de volgorde op de tv. Zet Autoplay uit, ook wanneer er al een aanbeveling staat. Zonder gegevens over wachtrij of aanbeveling mag niets worden toegevoegd.
+- **Alleen SponsorBlock.** Zet alle gewone automatisering aan en kies daarna deze modus. Controleer of de tablet alleen de ontvanger, monitor en segmentkeuze toont en de melding uitsluitend Stop biedt. Test een bekend segment, een film zonder segmenten en een wisseling van categorie. Vergrendel de tablet, open Home Assistant en controleer later de verbinding. Controleer na opnieuw openen en terugschakelen het behoud van voorkeuren.
+
 ## Uitgesteld tot na acceptatie
 
 Er zijn geen verborgen proefcommando's of lege knoppen. Voor een volgende versie zijn dit de voorwaarden voordat een optionele functie wordt aangezet.
 
-- Autoplay vereist aantoonbaar lege wachtrij, ondersteunde bediening en toestemming. Test dat bestaande afspeellijsten ongemoeid blijven.
 - Android TV vereist aparte compatibiliteitstests. Behoud de handmatige IP-route.
 - iOS heeft een platformadapter nodig met een afzonderlijk onderzoek naar achtergrondtijd en distributie. Een fysieke knop vereist geauthenticeerde lokale bediening en dezelfde aanbodcontrole.

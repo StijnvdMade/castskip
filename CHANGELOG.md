@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 0.5.0+5
+
+- Het herstel na herladen herkent ook een volledige herstart van dezelfde video. De oorspronkelijke positie blijft beschikbaar bij tijdelijke lege statussen en opeenvolgende pogingen. Eén verdachte nulmeting vlak vóór een reclame mag geen herlading vanaf het begin veroorzaken. Een intro op 0:00 kan de hervatcorrectie niet meer verdringen.
+- Videotitel bij de mediabediening, met voorkeur voor de bestaande sessie. Een ontbrekende openbare titel kan via YouTube oEmbed worden opgehaald.
+- Optionele Autoplay voegt bij een bevestigde lege wachtrij na de huidige video één actuele YouTube-aanbeveling toe. De bestaande wachtrij houdt voorrang.
+- Nieuwe modus Alleen SponsorBlock met vereenvoudigde tabletweergave en directe categoriekeuze. Advertentie- en mediaopdrachten blijven in deze modus geblokkeerd.
+- De werkelijke hervatting, titelbeschikbaarheid, aanbevelingen en werking op een Android-tablet zijn nog te controleren op hardware.
+
 ## 0.4.0+4
 
 - Mediabediening op het hoofdscherm met een tijdlijn, tien seconden terug of vooruit, vorige en volgende video en afspelen of pauzeren. Volume en dempen lopen via Cast V2.

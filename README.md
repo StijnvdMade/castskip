@@ -1,6 +1,6 @@
 # CastSkip voor Android
 
-CastSkip 0.4.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
+CastSkip 0.5.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
 
 **Experimenteel.** Een skipsignaal vereist `onAdStateChange` met expliciet `isSkipEnabled=true`. Een verzonden verzoek telt pas bij HTTP 2xx. Er is geen betrouwbaar bewijs van het resultaat op de tv. Controleer dit zelf. De werking op een Chromecast v3 en op OxygenOS 16 is nog niet aangetoond.
 
@@ -22,7 +22,9 @@ CastSkip 0.4.0 bedient de gewone overslaanknop van een **bestaande** YouTube-ses
 
 ## Mediabediening
 
-Na het koppelen verschijnt op het hoofdscherm de bediening van de actieve YouTube-sessie. Zet diagnose uit om de knoppen te gebruiken. Met de tijdlijn kun je naar een positie springen. Je kunt ook tien seconden terug of vooruit, afspelen, pauzeren en de vorige of volgende video opvragen. De wachtrij van de ontvanger bepaalt of die laatste twee opdrachten effect hebben. De tijdlijn vereist een recente, doorzoekbare video met bekende duur.
+Na het koppelen verschijnt op het hoofdscherm de bediening van de actieve YouTube-sessie. CastSkip toont de videotitel uit de sessie boven de tijdlijn. Ontbreekt die terwijl de bediening zichtbaar is, dan kan de app de video-ID via HTTPS naar YouTube oEmbed sturen om de openbare titel op te vragen. Bij een privévideo of een storing blijft de bediening bruikbaar. De titel wordt niet op schijf of in het logboek bewaard.
+
+Zet diagnose uit om de knoppen te gebruiken. Met de tijdlijn kun je naar een positie springen. Je kunt ook tien seconden terug of vooruit, afspelen, pauzeren en de vorige of volgende video opvragen. De wachtrij van de ontvanger bepaalt of die laatste twee opdrachten effect hebben. De tijdlijn vereist een recente, doorzoekbare video met bekende duur.
 
 Gebruik de volumeschuif en de luidsprekerknop voor het volume en dempen van de **Chromecast**. De ontvanger moet een regelbaar volume melden. De schuifbalken versturen pas bij loslaten een opdracht. Tijdens een herkend reclameblok blijft alleen de volumebediening beschikbaar in dit paneel.
 
@@ -34,9 +36,21 @@ Onderaan **Instellingen** staan de geïnstalleerde versie, het buildnummer, de [
 
 De app toont een melding op het hoofdscherm bij een hoger buildnummer met een ARM64-APK, inclusief pre-releases. Tik erop om de bijbehorende GitHub-pagina te openen. De installatie gebeurt altijd door jou. Let op de variant en ondertekening voor je installeert.
 
-## Herlaadtruc en SponsorBlock
+## Afspeelopties
 
-Open **Herlaadtruc en SponsorBlock** op het hoofdscherm of tik rechtsboven op **Instellingen**. Beide functies staan standaard uit, werken onafhankelijk van **Automatisch overslaan** en zijn geblokkeerd tijdens diagnose. De keuze wordt lokaal bewaard. Je kunt beide functies tijdens het kijken aanpassen.
+Open **Afspeelopties** op het hoofdscherm of tik rechtsboven op **Instellingen**. De extra functies staan standaard uit. Je kunt ze tijdens het kijken aanpassen. De keuzes worden lokaal bewaard. Zet diagnose uit om deze opties te bedienen.
+
+### Alleen SponsorBlock op een tablet
+
+1. Kies **Alleen SponsorBlock** onder **Instellingen**. Deze modus is bedoeld voor bijvoorbeeld YouTube Premium op een gedeelde tablet. De app werkt los van Home Assistant.
+2. Selecteer de categorieën die je in video's wilt overslaan. Standaard is Sponsoring geselecteerd. In deze modus blijft minimaal één categorie gekozen.
+3. Kies de Chromecast en tik op **Start monitor**. De tablet moet de Chromecast via het lokale netwerk kunnen bereiken en internet hebben voor Lounge en SponsorBlock.
+
+Het vereenvoudigde scherm toont de monitor, ontvanger, categorieën en het aantal verzonden segmentverzoeken. Alleen een titel uit de sessie zelf kan hier verschijnen. Gewone advertentieverzoeken, herladen, correcties, Autoplay, handmatige media- en volumebediening en de overslaanknop in de melding staan uit. De service kan de afspeelstatus opvragen en naar het einde van een passend SponsorBlock-segment springen. Via **Modus wijzigen** schakel je terug naar je bestaande instellingen. De keuze van categorieën geldt voor beide modi.
+
+### Autoplay
+
+Schakel **Autoplay** in om maximaal één aanbeveling van YouTube aan de huidige wachtrij toe te voegen. Dit vereist een spelende video, een expliciete melding dat er geen volgende video is en een actuele aanbeveling voor een andere video. CastSkip wacht twee seconden op wijzigingen in de wachtrij. Als gegevens ontbreken, voegt de app niets toe. De app vervangt de afspeellijst niet en verandert de Autoplay-instelling van YouTube zelf niet. Uitzetten stopt nieuwe toevoegingen. Een al toegevoegde video blijft in de wachtrij.
 
 ### Herlaadtruc bij reclame
 
@@ -44,7 +58,7 @@ Zet de schakelaar aan en kies een wachttijd van 1 tot 30 seconden. De standaard 
 
 De app probeert dezelfde video op de onthouden positie te herladen. Kies **Maximaal aantal pogingen** van 1 tot 5 (standaard 1). Bij 3 zijn er maximaal drie pogingen per herkend blok en in de afgelopen 60 seconden samen. Na de eerste poging wacht de app minimaal drie seconden en moet de ontvanger opnieuw actieve reclame melden. Een gewone skip heeft voorrang.
 
-De laatst bekende positie blijft bij kort bufferen beschikbaar. Een expliciete startpositie van nul kan ook voor de eerste reclame worden gebruikt. Zonder recente videopositie wordt geen herlaadverzoek verzonden. Meldt dezelfde video na herladen binnen 15 seconden dat hij 2 tot 15 seconden te vroeg is hervat, dan probeert CastSkip één keer naar de bewaarde positie te springen. Een bekende afspeellijst en index worden meegegeven. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
+De laatst bekende positie blijft bij kort bufferen beschikbaar. Een expliciete startpositie van nul kan ook voor de eerste reclame worden gebruikt. Zonder recente videopositie wordt geen herlaadverzoek verzonden. Meldt dezelfde video na herladen binnen 15 seconden dat hij 2 tot 15 seconden te vroeg is hervat, dan probeert CastSkip één keer naar de bewaarde positie te springen. Start de video helemaal opnieuw, dan mag de app tot 35 seconden na de poging één correctie sturen bij een bevestigde positie in de eerste twaalf seconden van dezelfde video. Een videowissel, handmatige bediening of pauze annuleert het herstel. Een bekende afspeellijst en index worden meegegeven. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
 
 ### SponsorBlock
 
@@ -52,7 +66,7 @@ Kies welke delen van de video je wilt overslaan. Alleen **Sponsoring** is vooraf
 
 Na inschakelen ontvangt [SponsorBlock](https://sponsor.ajay.app/) via HTTPS je openbare IP-adres, categorieën en de eerste vijf hexadecimale tekens van de SHA-256-hash van de video-ID. De volledige ID wordt lokaal vergeleken. De verkorte hash kan de video nog steeds herkenbaar maken. CastSkip verstuurt geen kijkbevestigingen naar SponsorBlock. De segmentgegevens zijn van de SponsorBlock-gemeenschap onder [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
-Het hoofdscherm telt gewone skipverzoeken, herlaadverzoeken en SponsorBlock-verzoeken apart. Handmatige mediabediening, een hervatcorrectie en statusopvragen tellen niet mee. Controleer het effect van elk verzoek op de tv.
+Het hoofdscherm telt gewone skipverzoeken, herlaadverzoeken en SponsorBlock-verzoeken apart. Handmatige mediabediening, een hervatcorrectie, Autoplay en statusopvragen tellen niet mee. Controleer het effect van elk verzoek op de tv.
 
 ## OxygenOS 16 en Android 16
 
@@ -100,7 +114,7 @@ Vul bij [Settings → Secrets and variables → Actions](https://github.com/Stij
 | `CASTSKIP_KEY_ALIAS` | Alias van je sleutel, in het voorbeeld `castskip` |
 | `CASTSKIP_KEY_PASSWORD` | Sleutelwachtwoord |
 
-Op main en bij een passende versietag zoals `v0.4.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
+Op main en bij een passende versietag zoals `v0.5.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
 
 Voor lokale releases stel je `CASTSKIP_KEYSTORE_PATH` in op het absolute pad en lever je de drie andere waarden via de procesomgeving aan. Gebruik `flutter build apk --release --target-platform android-arm64 --build-number 1001` met een voor jouw installatie passend nummer. Resultaat bij geldige ondertekening is `build/app/outputs/flutter-apk/app-release.apk`. Zonder sleutel is een lokale release niet ondertekend. Commit nooit je sleutel of geheime waarden.
 
