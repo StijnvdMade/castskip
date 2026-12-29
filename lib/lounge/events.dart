@@ -156,11 +156,64 @@ double? _number(Object? v) {
   return n != null && n.isFinite && n >= 0 ? n : null;
 }
 
+bool validVideoId(String? value) =>
+    value != null && RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(value);
+
+String? cleanTitle(Object? raw) {
+  if (raw is! String || raw.length > 1024) return null;
+  final text = raw
+      .replaceAll(RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]'), ' ')
+      .trim();
+  return text.isEmpty ? null : text;
+}
+
+String? _title(Map data) {
+  final id = data['videoId'];
+  if (id is! String || !validVideoId(id)) return null;
+  final title = cleanTitle(data['title'] ?? data['videoTitle']);
+  if (title != null) return title;
+  Object? nested = data['videoData'];
+  if (nested is String && nested.length <= 16384) {
+    try {
+      nested = jsonDecode(nested);
+    } on FormatException {
+      return null;
+    }
+  }
+  if (nested is! Map) return null;
+  final nestedId = nested['videoId'] ?? nested['video_id'];
+  return nestedId == null || nestedId == id
+      ? cleanTitle(nested['title'])
+      : null;
+}
+
+enum QueueEvent { availability, suggestion, modified }
+
+class QueueUpdate extends PlaybackUpdate {
+  const QueueUpdate(this.kind, {this.hasNext, this.suggestion, this.owner});
+  final QueueEvent kind;
+  final bool? hasNext;
+  final String? suggestion, owner;
+  factory QueueUpdate.availability(Map data) {
+    final raw = data['hasNext']?.toString().toLowerCase();
+    return QueueUpdate(
+      QueueEvent.availability,
+      owner: data['videoId']?.toString(),
+      hasNext: switch (raw) {
+        'true' => true,
+        'false' => false,
+        _ => null,
+      },
+    );
+  }
+}
+
 class VideoUpdate extends PlaybackUpdate {
   VideoUpdate(Map data, {required bool identified})
     : id = identified || data.containsKey('videoId')
           ? (data['videoId']?.toString() ?? '')
           : null,
+      title = _title(data),
       listId = data['listId']?.toString(),
       index = int.tryParse('${data['currentIndex'] ?? data['index']}'),
       seconds = _number(data['currentTime'] ?? data['currentTimeSec']),
@@ -172,7 +225,7 @@ class VideoUpdate extends PlaybackUpdate {
           _true(data['isLiveContent']) ||
           data['isSeekable']?.toString().toLowerCase() == 'false' ||
           data['canSeek']?.toString().toLowerCase() == 'false';
-  final String? id, listId;
+  final String? id, listId, title;
   final int? index, state;
   final double? seconds, duration, speed;
   final bool restricted;
@@ -203,12 +256,29 @@ class EventCursor {
           updates.add(
             const AdUpdate(false, 'Reclame afgelopen', phase: AdPhase.ended),
           );
+        case 'onHasPreviousNextChanged':
+          updates.add(QueueUpdate.availability(fields));
+        case 'autoplayUpNext':
+          updates.add(
+            QueueUpdate(
+              QueueEvent.suggestion,
+              suggestion: fields['videoId']?.toString(),
+              owner: fields['contentVideoId']?.toString(),
+            ),
+          );
+        case 'playlistModified':
+        case 'onPlaylistModified':
+        case 'onPlaylistChange':
+          updates.add(const QueueUpdate(QueueEvent.modified));
         case 'nowPlaying':
         case 'onVideoChange':
         case 'onStateChange':
           updates.add(
             VideoUpdate(fields, identified: e.name != 'onStateChange'),
           );
+          if (fields.containsKey('hasNext')) {
+            updates.add(QueueUpdate.availability(fields));
+          }
         case 'onPlaybackSpeedChanged':
         case 'onPlaybackRateChange':
           updates.add(RateUpdate(fields));

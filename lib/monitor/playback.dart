@@ -1,15 +1,18 @@
 import '../lounge/command.dart';
 import '../lounge/events.dart';
 import '../sponsor/sponsor_block.dart';
+import 'autoplay.dart';
 import 'model.dart';
 
 /// Content time is independent of every ad's own currentTime. Capture the
 /// projected content position once at the start of a break, then freeze it.
 class Playback {
-  Playback(this.now);
+  Playback(this.now) : queue = Autoplay(now);
+  final Autoplay queue;
   final Duration Function() now;
   static const freshness = Duration(seconds: 30);
-  String? video, _listId;
+  String? video, _listId, title;
+  bool _suspiciousStart = false;
   int? _index;
   double? duration, _seconds;
   double _speed = 1;
@@ -21,11 +24,14 @@ class Playback {
   bool _blocked = false, _active = false;
   Duration? _lastReload, _confirmedActive, _correctionUntil;
   int? _correctTo;
+  double? _expectedDuration;
+  Duration? _identifiedAfterReload;
   bool _confirmedContent = false;
 
   MediaStatus status(int token, CastVolume? volume) => MediaStatus(
     revision: token,
     hasVideo: video != null,
+    title: title,
     playing: !inBreak && (_state == 1 || _state == 2) ? _playing : null,
     ad: inBreak,
     seconds: position,
@@ -37,10 +43,13 @@ class Playback {
   void cancelCorrection() {
     _confirmedContent = false;
     _correctTo = null;
+    _expectedDuration = null;
+    _identifiedAfterReload = null;
     _correctionUntil = null;
   }
 
   void manualChange() {
+    queue.reset();
     cancelCorrection();
     _at = null;
     _seconds = null;
@@ -57,13 +66,23 @@ class Playback {
   bool needsSample(Duration interval) =>
       !inBreak && (_at == null || now() - _lastSample >= interval);
   bool get needsRefresh => needsSample(const Duration(seconds: 15));
+  static const _recoveryWindow = Duration(seconds: 35);
+  bool get recovering => _correctionUntil != null && now() <= _correctionUntil!;
+
+  LoungeCommand? takeAutoplay() {
+    if (inBreak || recovering || !_playing || !canLookup || position == null) {
+      return null;
+    }
+    return queue.take();
+  }
+
   bool get checkAfterReload {
     // After setPlaylist we need the main video's time, including on devices
     // that send an anonymous onStateChange before the next nowPlaying.
     if (_correctionUntil == null || _confirmedContent || _blocked) return false;
     final left = _correctionUntil! - now();
     return left > Duration.zero &&
-        left <= const Duration(seconds: 13) &&
+        left <= _recoveryWindow - const Duration(seconds: 2) &&
         (!inBreak || _confirmedActive == null);
   }
 
@@ -123,10 +142,12 @@ class Playback {
       return;
     }
     if (!inBreak) {
-      final current = _anchor;
-      final recentlyReloaded =
-          _correctionUntil != null && now() <= _correctionUntil!;
-      _resume = current?.floor() ?? (recentlyReloaded ? _correctTo : null);
+      queue.reset();
+      // A retry can follow a very brief restart at 0:00. Never replace the
+      // original target with this interim position.
+      _resume = recovering && _correctTo != null
+          ? _correctTo
+          : _anchor?.floor();
       _began = now();
       revision++;
     }
@@ -142,7 +163,7 @@ class Playback {
   double? _frozen;
   Duration? _frozenAt;
   double? get _anchor {
-    if (video == null || _restricted) return null;
+    if (video == null || _restricted || _suspiciousStart) return null;
     final value =
         position ??
         (_frozenAt != null && now() - _frozenAt! <= freshness ? _frozen : null);
@@ -155,6 +176,25 @@ class Playback {
   }
 
   void _video(VideoUpdate v) {
+    if (!recovering) cancelCorrection();
+    // A receiver may tear down the old player before returning the same
+    // video. A stopped/empty transition is not evidence of a new video.
+    if (recovering &&
+        (v.id == null || v.id == '' || v.id == video) &&
+        (v.id == '' ||
+            v.state == 0 ||
+            v.state == -1 ||
+            (v.state != 2 && v.duration == 0))) {
+      _active = false;
+      _confirmedActive = null;
+      _confirmedContent = false;
+      _identifiedAfterReload = null;
+      _at = null;
+      _state = null;
+      _playing = false;
+      return;
+    }
+    if (recovering && v.id == video) _identifiedAfterReload = now();
     final transient = v.state == 3 || v.state == 5 || v.state == null;
     if (inBreak && transient && (v.id == null || v.id == video)) {
       // Interstitial metadata isn't proof content has resumed.
@@ -171,9 +211,12 @@ class Playback {
         (v.duration! - duration!).abs() > 2;
     if (ambiguous || (v.id != null && v.id != video)) {
       revision++;
+      queue.reset(videoChanged: true);
       cancelCorrection();
+      title = null;
+      _suspiciousStart = false;
       _frozenAt = null;
-      video = RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(v.id ?? '') ? v.id : null;
+      video = validVideoId(v.id) ? v.id : null;
       _listId = null;
       _index = null;
       duration = null;
@@ -186,14 +229,26 @@ class Playback {
     }
     if (video == null) return;
     final previous = position;
+    if (v.id == video && v.title != null) title = v.title;
+    if (v.state == 1 && v.seconds != null) {
+      // A single reset timestamp just before adPlaying is not safe to reload.
+      _suspiciousStart = previous != null && previous > 15 && v.seconds! < 3;
+    }
     _uncertain = false;
     if (v.listId != null) {
-      if (v.listId != _listId) _index = null;
+      if (v.listId != _listId) {
+        queue.reset();
+        _index = null;
+      }
       _listId = RegExp(r'^[a-zA-Z0-9_-]{1,256}$').hasMatch(v.listId!)
           ? v.listId
           : null;
     }
-    if (v.index != null && v.index! >= 0) _index = v.index;
+    if (v.index != null && v.index! >= 0) {
+      if (_index != null && v.index != _index) queue.reset();
+      _index = v.index;
+    }
+    if (v.state == 0 || v.state == -1) queue.reset();
     _restricted = _restricted || v.restricted;
     if (v.duration != null) duration = v.duration;
     if (transient) {
@@ -221,21 +276,40 @@ class Playback {
     _seconds = (v.state == 1 || v.state == 2) ? v.seconds : null;
     _at = _seconds == null ? null : now();
     if (_at != null) _lastSample = _at!;
-    if (v.state == 2 || v.state == 0 || v.state == -1 || v.restricted) {
+    if (v.state == 2 ||
+        v.restricted ||
+        (_expectedDuration != null &&
+            v.duration != null &&
+            (v.duration! - _expectedDuration!).abs() > 2)) {
       cancelCorrection();
-    } else if (v.id == video &&
-        _playing &&
-        _correctTo != null &&
-        position != null) {
-      // Accept only a small, measured rewind of the same video.
-      _confirmedContent = true;
-      final gap = _correctTo! - position!;
-      if (gap < 2 || gap > 15) cancelCorrection();
+    } else if (_correctTo != null) {
+      // nowPlaying (identity) and onStateChange (time) can arrive separately.
+      final paired =
+          _identifiedAfterReload != null &&
+          now() - _identifiedAfterReload! <= const Duration(seconds: 3) &&
+          v.duration != null &&
+          _expectedDuration != null;
+      // An anonymous zero can be a loading placeholder. Wait for an
+      // identified sample or actual playback progress in that case.
+      final confirmed = v.id == video || (paired && (v.seconds ?? 0) > 0);
+      _confirmedContent = confirmed && _playing && position != null;
+      if (_confirmedContent && !_matchesRewind(position!)) {
+        // The first echo of the old time can precede the actual restart.
+        final echo =
+            (_correctTo! - position!).abs() <= 2 &&
+            _correctionUntil! - now() >
+                _recoveryWindow - const Duration(seconds: 3);
+        if (echo) {
+          _confirmedContent = false;
+        } else {
+          cancelCorrection();
+        }
+      }
     }
   }
 
   /// Process the entire batch before scheduling any side effects.
-  List<AdUpdate> apply(List<PlaybackUpdate> batch) {
+  List<AdUpdate> apply(List<PlaybackUpdate> batch, {bool autoplay = false}) {
     final offers = <AdUpdate>[];
     for (final update in batch) {
       switch (update) {
@@ -263,6 +337,8 @@ class Playback {
               ),
             );
           }
+        case QueueUpdate():
+          if (autoplay && !inBreak) queue.accept(update, video);
         case RateUpdate(:final speed):
           if (speed != null && !inBreak) {
             _seconds = position;
@@ -301,8 +377,21 @@ class Playback {
     _confirmedActive = null;
     _confirmedContent = false;
     _correctTo = _resume;
-    _correctionUntil = current + const Duration(seconds: 15);
+    _expectedDuration = duration;
+    _identifiedAfterReload = null;
+    _correctionUntil = current + _recoveryWindow;
     return LoungeCommand.reload(video!, _resume!, _listId, _index);
+  }
+
+  bool _matchesRewind(double actual) {
+    if (!recovering || _correctTo == null) return false;
+    final gap = _correctTo! - actual;
+    final age = _recoveryWindow - (_correctionUntil! - now());
+    // Correct small keyframe drift promptly. For larger gaps only accept
+    // an unmistakable restart near zero, not an arbitrary backward seek.
+    return gap >= 2 &&
+        ((gap <= 15 && age <= const Duration(seconds: 15)) ||
+            (gap > 15 && actual <= 12));
   }
 
   LoungeCommand? takeCorrection() {
@@ -315,12 +404,7 @@ class Playback {
         position == null) {
       return null;
     }
-    final gap = target - position!;
-    final valid =
-        now() <= _correctionUntil! &&
-        target < duration! &&
-        gap >= 2 &&
-        gap <= 15;
+    final valid = target < duration! && _matchesRewind(position!);
     cancelCorrection();
     if (!valid) return null;
     manualChange();
@@ -328,6 +412,9 @@ class Playback {
   }
 
   Segment? takeSegment(List<Segment> segments) {
+    // A temporary restart at zero can put the player inside an intro.
+    // Wait for the receiver to confirm where the video resumed.
+    if (recovering) return null;
     final time = position;
     if (!_playing || !canLookup || time == null) return null;
     Segment? target;
@@ -339,6 +426,7 @@ class Playback {
       }
     }
     if (target != null) {
+      cancelCorrection();
       // Wait for fresh receiver feedback instead of simulating a successful seek.
       _at = null;
       _seconds = null;

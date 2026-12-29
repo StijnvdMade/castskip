@@ -56,7 +56,11 @@ class StatusPanel extends StatelessWidget {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    control.settings.diagnosis ? 'DIAGNOSE' : 'MONITOR',
+                    control.settings.sponsorOnly
+                        ? 'SPONSORBLOCK'
+                        : control.settings.diagnosis
+                        ? 'DIAGNOSE'
+                        : 'MONITOR',
                     style: TextStyle(
                       color: color,
                       fontSize: 12,

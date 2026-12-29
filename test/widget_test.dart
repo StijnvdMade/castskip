@@ -184,8 +184,8 @@ void main() {
     'experimental options persist and allow changing delay and categories',
     (t) async {
       await launch(t);
-      await t.ensureVisible(find.text('Herlaadtruc en SponsorBlock'));
-      await t.tap(find.text('Herlaadtruc en SponsorBlock'));
+      await t.ensureVisible(find.text('Afspeelopties'));
+      await t.tap(find.text('Afspeelopties'));
       await t.pumpAndSettle();
       expect(settings.needsPlayback, isFalse);
       await t.tap(find.text('Herlaadtruc bij reclame'));
@@ -304,4 +304,77 @@ void main() {
       expect(calls.last.arguments, link);
     }
   });
+
+  testWidgets('title is limited to two lines on a compact screen', (t) async {
+    const title =
+        'Een lange videotitel — wandelend langs alle grachten, kanalen en bruggen van Amsterdam in de vroege ochtend';
+    initial = const Snapshot(
+      phase: Phase.monitoring,
+      media: MediaStatus(
+        title: title,
+        revision: 1,
+        hasVideo: true,
+        playing: false,
+        seconds: 20,
+        duration: 160,
+      ),
+    );
+    await launch(t, size: const Size(320, 740));
+    expect(t.widget<Text>(find.text(title)).maxLines, 2);
+    expect(find.byTooltip('Afspelen'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'autoplay switch persists, tablet mode retains preferences and hides unrelated controls',
+    (t) async {
+      settings = const Settings(automatic: true, theme: Appearance.dark);
+      initial = const Snapshot(
+        phase: Phase.monitoring,
+        media: MediaStatus(
+          title: 'Reis door Nederland',
+          revision: 4,
+          hasVideo: true,
+          playing: false,
+          seconds: 25,
+          duration: 145,
+        ),
+      );
+      await launch(t, size: const Size(1024, 720));
+      await t.tap(find.byTooltip('Instellingen'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Autoplay'));
+      await t.pumpAndSettle();
+      expect(settings.autoplayEnabled, isTrue);
+      await t.tap(find.text('Alleen SponsorBlock'));
+      await t.pumpAndSettle();
+      expect(settings.sponsorOnly, isTrue);
+      expect(settings.segmentsEnabled, isTrue);
+      expect(settings.autoplayEnabled, isFalse);
+      Navigator.of(t.element(find.text('Instellingen'))).pop();
+      await t.pumpAndSettle();
+      for (final label in [
+        'Automatisch overslaan',
+        'Nu overslaan',
+        'Diagnosemodus',
+        'Logboek',
+        'Afspeelopties',
+      ]) {
+        expect(find.text(label), findsNothing);
+      }
+      expect(find.byTooltip('Afspelen'), findsNothing);
+      expect(find.text('Reis door Nederland'), findsOneWidget);
+      await t.tap(find.text('Intro'));
+      await t.pumpAndSettle();
+      expect(settings.categories, contains(SegmentCategory.intro));
+      await t.tap(find.byTooltip('Modus wijzigen'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Alleen SponsorBlock').hitTestable().last);
+      await t.pumpAndSettle();
+      expect(settings.sponsorOnly, isFalse);
+      expect(settings.autoplayEnabled, isTrue);
+      expect(settings.automatic, isTrue);
+      expect(t.takeException(), isNull);
+    },
+  );
 }

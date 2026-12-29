@@ -5,6 +5,7 @@ import '../cast/receiver.dart';
 import '../lounge/client.dart';
 import '../lounge/events.dart';
 import '../lounge/command.dart';
+import '../lounge/title.dart';
 import '../sponsor/sponsor_block.dart';
 import 'automation.dart';
 import 'failure.dart';
@@ -19,6 +20,7 @@ class Monitor {
     this.castFactory = Receiver.new,
     this.loungeFactory = Lounge.new,
     this.segmentFactory = SponsorBlock.new,
+    this.titleFactory = YouTubeTitle.new,
     this.onReload,
     List<Duration> initialCooldowns = const [],
     Duration Function()? now,
@@ -33,6 +35,7 @@ class Monitor {
     }
   }
   final SegmentSource Function() segmentFactory;
+  final TitleSource Function() titleFactory;
   final void Function()? onReload;
   final _deadlines = <Duration>[];
   bool get _reloadAllowed {
@@ -67,7 +70,7 @@ class Monitor {
         .where((k) => k.name == request['key'])
         .firstOrNull;
     if (current == null ||
-        _settings.diagnosis ||
+        !_settings.fullControls ||
         key == null ||
         request['revision'] != current.revision ||
         _cast == null) {
@@ -156,16 +159,21 @@ class Monitor {
       return;
     }
     final changed =
+        settings.sponsorOnly != _settings.sponsorOnly ||
         settings.diagnosis != _settings.diagnosis ||
         settings.automatic != _settings.automatic;
     _settings = settings;
-    if (changed && state.phase == Phase.available) {
+    if (!settings.fullControls) _waitingSkip = null;
+    if (changed && _automation != null) {
       _clearOffer();
-      _show(Phase.monitoring, 'Modus gewijzigd. Wachten op een nieuw signaal.');
+      _show(Phase.monitoring, _monitorMessage);
     }
-    if (settings.diagnosis) _waitingSkip = null;
     _automation?.sync(settings);
   }
+
+  String get _monitorMessage => _settings.sponsorOnly
+      ? 'Alleen SponsorBlock is actief.'
+      : 'Wachten op een expliciet skipsignaal.';
 
   void _connect() {
     final generation = ++_generation;
@@ -212,15 +220,23 @@ class Monitor {
       _automation = Automation(
         now: _gate.now,
         source: segmentFactory,
+        titleSource: titleFactory,
+        publish: () => _publish(state.phase, state.detail),
         send: (command) => unawaited(_send(command)),
         log: (line) {
           _record(line);
-          _publish(state.phase, state.detail);
+          if (_settings.sponsorOnly &&
+              line.startsWith('SponsorBlock') &&
+              !_sending) {
+            _publish(Phase.monitoring, line);
+          } else {
+            _publish(state.phase, state.detail);
+          }
         },
         busy: () => _sending || _refreshing || _gate.current != null,
         reloadAllowed: () => _reloadAllowed,
       )..visible = _visible;
-      _show(Phase.monitoring, 'Wachten op een expliciet skipsignaal.');
+      _show(Phase.monitoring, _monitorMessage);
       _apply(updates);
       unawaited(_poll(generation, lounge));
     } catch (error) {
@@ -244,9 +260,12 @@ class Monitor {
 
   void _apply(List<PlaybackUpdate> batch) {
     final automation = _automation!;
-    final updates = automation.playback.apply(batch);
-    _offers(updates);
-    if (updates.isEmpty && batch.isNotEmpty) {
+    final updates = automation.playback.apply(
+      batch,
+      autoplay: _settings.autoplayEnabled,
+    );
+    if (!_settings.sponsorOnly) _offers(updates);
+    if ((_settings.sponsorOnly || updates.isEmpty) && batch.isNotEmpty) {
       _publish(state.phase, state.detail);
     }
     automation.sync(_settings);
@@ -291,7 +310,7 @@ class Monitor {
 
   Future<void> skip(int offer) async {
     if (_lounge == null ||
-        _settings.diagnosis ||
+        !_settings.fullControls ||
         _sending ||
         offer != _gate.current) {
       return;
@@ -310,7 +329,14 @@ class Monitor {
     }
     final generation = _generation;
     final kind = command.action;
+    if (_settings.sponsorOnly &&
+        kind != Action.seek &&
+        kind != Action.refresh) {
+      return;
+    }
+    if (kind == Action.append && !_settings.autoplayEnabled) return;
     final label = switch (kind) {
+      Action.append => 'Autoplay-verzoek',
       Action.reload => 'Herlaadverzoek',
       Action.seek => 'SponsorBlock-verzoek',
       Action.skip => 'Skipverzoek',
@@ -340,7 +366,9 @@ class Monitor {
         return;
       }
       _sending = false;
-      if (kind != Action.correct && kind != Action.remote) _sent++;
+      if (kind == Action.skip || kind == Action.reload || kind == Action.seek) {
+        _sent++;
+      }
       if (kind == Action.reload) _reloads++;
       if (kind == Action.seek) _seeks++;
       _show(Phase.sent, '$label verzonden (HTTP 2xx). Controleer de tv.');
@@ -393,7 +421,7 @@ class Monitor {
       seeks: _seeks,
       media: _media,
       log: List.unmodifiable(_log),
-      offer: phase == Phase.available && !_settings.diagnosis
+      offer: phase == Phase.available && _settings.fullControls
           ? _gate.current
           : null,
     );

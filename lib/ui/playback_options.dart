@@ -15,108 +15,130 @@ class PlaybackOptions extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Alleen SponsorBlock'),
+          subtitle: const Text(
+            'Eenvoudige weergave voor YouTube Premium. Slaat alleen gekozen videosegmenten over.',
+          ),
+          value: settings.sponsorOnly,
+          onChanged: enabled
+              ? (value) => control.save(
+                  settings.copyWith(
+                    sponsorOnly: value,
+                    categories: value && settings.categories.isEmpty
+                        ? const {SegmentCategory.sponsor}
+                        : settings.categories,
+                  ),
+                )
+              : null,
+        ),
+        const Divider(height: 22),
         if (settings.diagnosis)
           Text(
             'Diagnosemodus is actief. Zet deze uit om de extra functies te gebruiken.',
             style: TextStyle(color: color.primary),
           ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Herlaadtruc bij reclame'),
-          subtitle: const Text('Experimenteel'),
-          value: settings.reload,
-          onChanged: enabled
-              ? (value) => control.save(settings.copyWith(reload: value))
-              : null,
-        ),
-        const Text(
-          'Herlaadt bij actieve reclame dezelfde video op de laatst bekende positie. YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.',
-        ),
-        if (settings.reload) ...[
-          const SizedBox(height: 14),
-          DropdownButtonFormField<int>(
-            initialValue: settings.delay,
-            decoration: const InputDecoration(
-              labelText: 'Wachttijd voor herladen',
-              prefixIcon: Icon(Icons.timer_outlined),
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              for (final delay in Settings.delays)
-                DropdownMenuItem(value: delay, child: Text('$delay s')),
-            ],
-            onChanged: !enabled
-                ? null
-                : (value) {
-                    if (value != null) {
-                      control.save(settings.copyWith(delay: value));
-                    }
-                  },
+        if (!settings.sponsorOnly) ...[
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Herlaadtruc bij reclame'),
+            subtitle: const Text('Experimenteel'),
+            value: settings.reload,
+            onChanged: enabled
+                ? (value) => control.save(settings.copyWith(reload: value))
+                : null,
           ),
-          const SizedBox(height: 14),
-          DropdownButtonFormField<int>(
-            initialValue: settings.attempts,
-            decoration: const InputDecoration(
-              labelText: 'Maximaal aantal pogingen',
-              prefixIcon: Icon(Icons.repeat_rounded),
-              border: OutlineInputBorder(),
+          if (settings.reload) ...[
+            const Text(
+              'Herlaadt dezelfde video op de onthouden positie. YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.',
             ),
-            items: [
-              for (var n = 1; n <= Settings.maxAttempts; n++)
-                DropdownMenuItem(
-                  value: n,
-                  child: Text(n == 1 ? '1 poging' : '$n pogingen'),
-                ),
-            ],
-            onChanged: !enabled
-                ? null
-                : (value) {
-                    if (value != null) {
-                      control.save(settings.copyWith(attempts: value));
-                    }
-                  },
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              initialValue: settings.delay,
+              decoration: const InputDecoration(
+                labelText: 'Wachttijd voor herladen',
+                prefixIcon: Icon(Icons.timer_outlined),
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final delay in Settings.delays)
+                  DropdownMenuItem(value: delay, child: Text('$delay s')),
+              ],
+              onChanged: !enabled
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        control.save(settings.copyWith(delay: value));
+                      }
+                    },
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              initialValue: settings.attempts,
+              decoration: const InputDecoration(
+                labelText: 'Maximaal aantal pogingen',
+                prefixIcon: Icon(Icons.repeat_rounded),
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (var n = 1; n <= Settings.maxAttempts; n++)
+                  DropdownMenuItem(
+                    value: n,
+                    child: Text(n == 1 ? '1 poging' : '$n pogingen'),
+                  ),
+              ],
+              onChanged: !enabled
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        control.save(settings.copyWith(attempts: value));
+                      }
+                    },
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'De wachttijd begint bij reclamedetectie. De limiet geldt per blok en per minuut. Herhalen kan na 3 seconden bij een nieuw signaal. Bij een herstart kan de app eenmaal terugzoeken naar de onthouden positie.',
+            ),
+          ],
+          const Divider(height: 22),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Autoplay'),
+            subtitle: const Text(
+              'Voeg één YouTube-aanbeveling toe als de wachtrij geen volgende video heeft.',
+            ),
+            value: settings.autoplay,
+            onChanged: enabled
+                ? (value) => control.save(settings.copyWith(autoplay: value))
+                : null,
           ),
-          const SizedBox(height: 10),
+          if (settings.autoplay)
+            const Text(
+              'Vereist wachtrijgegevens en een aanbeveling van YouTube. Bij uitzetten blijft een al toegevoegde video staan.',
+            ),
+          const Divider(height: 22),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('SponsorBlock'),
+            subtitle: const Text('Segmenten in de video overslaan'),
+            value: settings.sponsorBlock,
+            onChanged: enabled
+                ? (value) =>
+                      control.save(settings.copyWith(sponsorBlock: value))
+                : null,
+          ),
+        ] else
           const Text(
-            'Vanaf het begin van de reclame, ook zonder skipgegevens. Je kunt de tijd tijdens het kijken aanpassen. De limiet geldt per reclameblok én per minuut. Een volgende poging vereist opnieuw een actief reclamesignaal en minimaal 3 seconden tussenruimte. Bij een te vroege hervatting kan CastSkip de positie eenmaal corrigeren. Een bekende afspeellijst wordt meegegeven.',
+            'Categorieën',
+            style: TextStyle(fontWeight: FontWeight.w700),
           ),
-        ],
-        const Divider(height: 30),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('SponsorBlock'),
-          subtitle: const Text('Segmenten in de video overslaan'),
-          value: settings.sponsorBlock,
-          onChanged: enabled
-              ? (value) => control.save(settings.copyWith(sponsorBlock: value))
-              : null,
-        ),
         const Text(
           'Na inschakelen ontvangt sponsor.ajay.app je IP-adres, de gekozen categorieën en de eerste vijf tekens van een hash van de video-ID.',
         ),
-        if (settings.sponsorBlock) ...[
+        if (settings.sponsorOnly || settings.sponsorBlock) ...[
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final category in SegmentCategory.values)
-                FilterChip(
-                  label: Text(category.label),
-                  selected: settings.categories.contains(category),
-                  onSelected: !enabled
-                      ? null
-                      : (selected) {
-                          final next = settings.categories.toSet();
-                          if (selected) {
-                            next.add(category);
-                          } else {
-                            next.remove(category);
-                          }
-                          control.save(settings.copyWith(categories: next));
-                        },
-                ),
-            ],
-          ),
+          CategoryChips(control),
           if (settings.categories.isEmpty)
             const Text('Kies minstens één categorie om segmenten op te halen.'),
         ],
@@ -125,6 +147,38 @@ class PlaybackOptions extends StatelessWidget {
           'Segmenten van SponsorBlock · CC BY-NC-SA 4.0',
           style: Theme.of(context).textTheme.bodySmall,
         ),
+      ],
+    );
+  }
+}
+
+class CategoryChips extends StatelessWidget {
+  const CategoryChips(this.control, {super.key});
+  final Control control;
+  @override
+  Widget build(BuildContext context) {
+    final settings = control.settings;
+    final enabled = !settings.diagnosis && !control.busy;
+    return Wrap(
+      spacing: 8,
+      children: [
+        for (final category in SegmentCategory.values)
+          FilterChip(
+            label: Text(category.label),
+            selected: settings.categories.contains(category),
+            onSelected: !enabled
+                ? null
+                : (selected) {
+                    final next = settings.categories.toSet();
+                    if (selected) {
+                      next.add(category);
+                    } else {
+                      next.remove(category);
+                    }
+                    if (settings.sponsorOnly && next.isEmpty) return;
+                    control.save(settings.copyWith(categories: next));
+                  },
+          ),
       ],
     );
   }

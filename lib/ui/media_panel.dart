@@ -78,13 +78,39 @@ class _MediaPanelState extends State<MediaPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (m.title != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Tooltip(
+                message: m.title!,
+                child: Text(
+                  m.title!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                  ),
+                ),
+              ),
+            ),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Text(
-                'Mediabediening',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              Text(
+                m.title == null
+                    ? 'Mediabediening'
+                    : m.ad
+                    ? 'Reclame'
+                    : m.playing == null
+                    ? 'Laden'
+                    : m.playing!
+                    ? 'Speelt af'
+                    : 'Gepauzeerd',
+                style: m.title == null
+                    ? const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)
+                    : Theme.of(context).textTheme.bodySmall,
               ),
               if (m.canSeek)
                 Text(

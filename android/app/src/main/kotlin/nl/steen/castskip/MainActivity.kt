@@ -33,6 +33,8 @@ internal object MonitorBridge {
             "reload" to prefs.getBoolean("reload", false),
             "delay" to prefs.getInt("delay", 1),
             "attempts" to prefs.getInt("attempts", 1),
+            "sponsorOnly" to prefs.getBoolean("sponsorOnly", false),
+            "autoplay" to prefs.getBoolean("autoplay", false),
             "sponsorBlock" to prefs.getBoolean("sponsorBlock", false),
             "categories" to prefs.getStringSet("categories", setOf("sponsor"))?.toList(),
             "theme" to prefs.getString("theme", "system")
@@ -111,6 +113,8 @@ class MainActivity : FlutterActivity() {
                             .putBoolean("reload", call.argument<Boolean>("reload") == true)
                             .putInt("delay", call.argument<Int>("delay") ?: 1)
                             .putInt("attempts", call.argument<Int>("attempts") ?: 1)
+                            .putBoolean("sponsorOnly", call.argument<Boolean>("sponsorOnly") == true)
+                            .putBoolean("autoplay", call.argument<Boolean>("autoplay") == true)
                             .putBoolean("sponsorBlock", call.argument<Boolean>("sponsorBlock") == true)
                             .putStringSet("categories", call.argument<List<String>>("categories")?.toSet())
                             .putString("theme", call.argument<String>("theme")).apply()

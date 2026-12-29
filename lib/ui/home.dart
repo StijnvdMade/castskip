@@ -5,6 +5,7 @@ import '../monitor/model.dart';
 import '../platform/control.dart';
 import 'discovery.dart';
 import 'media_panel.dart';
+import 'playback_options.dart';
 import 'sheets.dart';
 import 'status_panel.dart';
 import 'updates.dart';
@@ -97,7 +98,7 @@ class _Home extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         StatusPanel(control),
-        if (state.media case final media? when !settings.diagnosis) ...[
+        if (state.media case final media? when settings.fullControls) ...[
           const SizedBox(height: 14),
           _Surface(
             child: MediaPanel(control, media, key: ValueKey(media.revision)),
@@ -137,118 +138,133 @@ class _Home extends StatelessWidget {
         ),
       ],
     );
-    final actions = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Surface(
-          child: Column(
+    final actions = settings.sponsorOnly
+        ? _SponsorPanel(control)
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SwitchListTile.adaptive(
-                title: const Text('Automatisch overslaan'),
-                subtitle: Text(
-                  settings.diagnosis
-                      ? 'Uit tijdens diagnose'
-                      : 'Alleen bij een skipsignaal',
-                ),
-                value: settings.automatic && !settings.diagnosis,
-                onChanged: !enabled || settings.diagnosis
-                    ? null
-                    : (v) => control.save(settings.copyWith(automatic: v)),
-              ),
-              const Divider(height: 1, indent: 16, endIndent: 16),
-              SwitchListTile.adaptive(
-                title: const Text('Diagnosemodus'),
-                subtitle: const Text('Alleen kijken en loggen'),
-                value: settings.diagnosis,
-                onChanged: !enabled
-                    ? null
-                    : (v) => control.save(
-                        settings.copyWith(diagnosis: v, automatic: false),
+              _Surface(
+                child: Column(
+                  children: [
+                    SwitchListTile.adaptive(
+                      title: const Text('Automatisch overslaan'),
+                      subtitle: Text(
+                        settings.diagnosis
+                            ? 'Uit tijdens diagnose'
+                            : 'Alleen bij een skipsignaal',
                       ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                      value: settings.automatic && !settings.diagnosis,
+                      onChanged: !enabled || settings.diagnosis
+                          ? null
+                          : (v) =>
+                                control.save(settings.copyWith(automatic: v)),
+                    ),
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                    SwitchListTile.adaptive(
+                      title: const Text('Diagnosemodus'),
+                      subtitle: const Text('Alleen kijken en loggen'),
+                      value: settings.diagnosis,
+                      onChanged: !enabled
+                          ? null
+                          : (v) => control.save(
+                              settings.copyWith(diagnosis: v, automatic: false),
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed:
+                              enabled &&
+                                  !settings.diagnosis &&
+                                  state.offer != null
+                              ? control.skip
+                              : null,
+                          icon: const Icon(Icons.skip_next_rounded),
+                          label: const Text('Nu overslaan'),
+                        ),
                       ),
                     ),
-                    onPressed:
-                        enabled && !settings.diagnosis && state.offer != null
-                        ? control.skip
-                        : null,
-                    icon: const Icon(Icons.skip_next_rounded),
-                    label: const Text('Nu overslaan'),
-                  ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        _Surface(
-          child: ListTile(
-            leading: const Icon(Icons.tune_rounded),
-            onTap: () => showPreferences(context, control),
-            title: const Text('Herlaadtruc en SponsorBlock'),
-            subtitle: Text(
-              settings.diagnosis
-                  ? 'Gepauzeerd voor diagnose'
-                  : 'Herladen ${settings.reload ? "na ${settings.delay} s (max. ${settings.attempts}×)" : "uit"} · SponsorBlock ${settings.segmentsEnabled ? "aan" : "uit"}',
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded),
-          ),
-        ),
-        const SizedBox(height: 10),
-        _Surface(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
-            child: Row(
-              children: [
-                _IconBadge(Icons.send_outlined),
-                const SizedBox(width: 13),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(height: 10),
+              _Surface(
+                child: ListTile(
+                  leading: const Icon(Icons.tune_rounded),
+                  onTap: () => showPreferences(context, control),
+                  title: const Text('Afspeelopties'),
+                  subtitle: Text(
+                    settings.diagnosis
+                        ? 'Gepauzeerd voor diagnose'
+                        : !settings.needsPlayback
+                        ? 'Herladen, Autoplay en SponsorBlock'
+                        : [
+                            if (settings.reloadEnabled)
+                              'Herladen na ${settings.delay} s (max. ${settings.attempts}×)',
+                            if (settings.autoplayEnabled) 'Autoplay',
+                            if (settings.segmentsEnabled) 'SponsorBlock',
+                          ].join(' · '),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _Surface(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 17,
+                    vertical: 14,
+                  ),
+                  child: Row(
                     children: [
-                      const Text(
-                        'Verzonden verzoeken',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+                      _IconBadge(Icons.send_outlined),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Verzonden verzoeken',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            if (state.seeks + state.reloads > 0)
+                              Text(
+                                'Skip ${state.sent - state.reloads - state.seeks} · Herladen ${state.reloads} · Segmenten ${state.seeks}',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            const Text(
+                              'Tv-bevestiging onbekend',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      if (state.seeks + state.reloads > 0)
-                        Text(
-                          'Skip ${state.sent - state.reloads - state.seeks} · Herladen ${state.reloads} · Segmenten ${state.seeks}',
-                          style: const TextStyle(fontSize: 13),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${state.sent}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 24,
                         ),
-                      const Text(
-                        'Tv-bevestiging onbekend',
-                        style: TextStyle(fontSize: 13),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '${state.sent}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 24,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+              ),
+            ],
+          );
     return Scaffold(
       body: SafeArea(
         child: control.loading
@@ -342,8 +358,10 @@ class _Home extends StatelessWidget {
                                     ],
                                   ),
                           ),
-                          const SizedBox(height: 19),
-                          _Activity(state),
+                          if (!settings.sponsorOnly) ...[
+                            const SizedBox(height: 19),
+                            _Activity(state),
+                          ],
                         ],
                       ),
                     ),
@@ -444,4 +462,52 @@ class _Activity extends StatelessWidget {
           ),
     ],
   );
+}
+
+class _SponsorPanel extends StatelessWidget {
+  const _SponsorPanel(this.control);
+  final Control control;
+  @override
+  Widget build(BuildContext context) {
+    final state = control.state;
+    return _Surface(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Alleen SponsorBlock',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => showPreferences(context, control),
+                  tooltip: 'Modus wijzigen',
+                  icon: const Icon(Icons.tune_rounded),
+                ),
+              ],
+            ),
+            if (state.media?.title case final title?) ...[
+              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 12),
+            ],
+            const Text('Automatisch overslaan in de video'),
+            const SizedBox(height: 8),
+            CategoryChips(control),
+            const Divider(height: 26),
+            Text('Verzonden segmentverzoeken · ${state.seeks}'),
+            const SizedBox(height: 6),
+            Text(
+              'SponsorBlock · sponsor.ajay.app · CC BY-NC-SA 4.0',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

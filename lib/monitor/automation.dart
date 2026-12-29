@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../lounge/command.dart';
+import '../lounge/title.dart';
 import '../sponsor/sponsor_block.dart';
 import 'model.dart';
 import 'playback.dart';
@@ -11,6 +12,8 @@ class Automation {
   Automation({
     required this.now,
     required this.source,
+    required this.titleSource,
+    required this.publish,
     required this.send,
     required this.log,
     required this.busy,
@@ -19,6 +22,10 @@ class Automation {
 
   final Duration Function() now;
   final SegmentSource Function() source;
+  final TitleSource Function() titleSource;
+  final void Function() publish;
+  TitleSource? _titles;
+  String? _titleRequest;
   final void Function(LoungeCommand) send;
   final void Function(String) log;
   final bool Function() busy, reloadAllowed;
@@ -37,9 +44,19 @@ class Automation {
 
   void sync(Settings settings) {
     if (_closed) return;
+    if (!settings.autoplayEnabled) playback.queue.reset();
     _settings = settings;
     _timer?.cancel();
     final video = playback.video;
+    final wanted = visible && settings.fullControls && playback.title == null
+        ? video
+        : null;
+    if (_titleRequest != wanted) {
+      _titles?.close();
+      _titles = null;
+      _titleRequest = wanted;
+      if (wanted != null) unawaited(_findTitle(wanted));
+    }
     final key = settings.segmentsEnabled && playback.canLookup
         ? '$video/${playback.duration}/${settings.categories.map((c) => c.key).join(",")}'
         : null;
@@ -52,9 +69,29 @@ class Automation {
         unawaited(_lookup(video!, playback.duration!, settings.categories));
       }
     }
-    if (!settings.reload || settings.diagnosis) playback.cancelCorrection();
+    if (!settings.reloadEnabled) playback.cancelCorrection();
     if (!_enabled) return;
     _check();
+  }
+
+  Future<void> _findTitle(String id) async {
+    final client = _titles = titleSource();
+    try {
+      final result = await client.fetch(id);
+      if (_closed ||
+          client != _titles ||
+          id != playback.video ||
+          result == null ||
+          playback.title != null) {
+        return;
+      }
+      playback.title = result;
+      publish();
+    } catch (_) {
+      // A missing public title is harmless. Continue with the generic label.
+    } finally {
+      if (_titles == client) _titles = null;
+    }
   }
 
   Future<void> _lookup(
@@ -90,7 +127,7 @@ class Automation {
     );
     if (busy()) return;
     if (ad) {
-      if (_settings.reload && reloadAllowed()) {
+      if (_settings.reloadEnabled && reloadAllowed()) {
         final command = playback.takeReload(
           _settings.delay,
           limit: _settings.attempts,
@@ -103,12 +140,12 @@ class Automation {
           return;
         }
       }
-      if (_settings.reload && playback.checkAfterReload) {
+      if (_settings.reloadEnabled && playback.checkAfterReload) {
         _refresh(const Duration(seconds: 3));
       }
       return;
     }
-    if (_settings.reload) {
+    if (_settings.reloadEnabled) {
       if (playback.checkAfterReload) {
         _refresh(const Duration(seconds: 3));
         return;
@@ -127,10 +164,17 @@ class Automation {
         return;
       }
     }
+    if (_settings.autoplayEnabled) {
+      final command = playback.takeAutoplay();
+      if (command != null) {
+        send(command);
+        return;
+      }
+    }
     final interval = Duration(
-      seconds: _settings.reload
+      seconds: _settings.reloadEnabled
           ? 5
-          : visible
+          : visible && _settings.fullControls
           ? 8
           : 15,
     );
@@ -146,6 +190,8 @@ class Automation {
 
   void close() {
     _closed = true;
+    _titles?.close();
+    _titles = null;
     _timer?.cancel();
     _pending?.close();
     _pending = null;

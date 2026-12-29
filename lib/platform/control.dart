@@ -205,13 +205,13 @@ class Control extends ChangeNotifier {
   });
   Future<void> skip() => _act(() async {
     final offer = state.offer;
-    if (offer != null && !settings.diagnosis) {
+    if (offer != null && settings.fullControls) {
       await channel.invokeMethod('skip', offer);
     }
   });
   Future<void> media(int revision, MediaKey key, [Object? value]) =>
       _act(() async {
-        if (settings.diagnosis || state.media?.revision != revision) return;
+        if (!settings.fullControls || state.media?.revision != revision) return;
         final accepted = await channel
             .invokeMethod<bool>('media', {
               'key': key.name,

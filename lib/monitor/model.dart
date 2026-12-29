@@ -47,18 +47,23 @@ class Settings {
     this.delay = 1,
     this.attempts = 1,
     this.sponsorBlock = false,
+    this.sponsorOnly = false,
+    this.autoplay = false,
     this.categories = const {SegmentCategory.sponsor},
   });
   final String ip;
   final bool automatic;
   final bool diagnosis;
   final Appearance theme;
-  final bool reload, sponsorBlock;
+  final bool reload, sponsorBlock, sponsorOnly, autoplay;
   final int delay, attempts;
   final Set<SegmentCategory> categories;
+  bool get fullControls => !diagnosis && !sponsorOnly;
+  bool get reloadEnabled => fullControls && reload;
+  bool get autoplayEnabled => fullControls && autoplay;
   bool get segmentsEnabled =>
-      !diagnosis && sponsorBlock && categories.isNotEmpty;
-  bool get needsPlayback => !diagnosis && (reload || segmentsEnabled);
+      !diagnosis && (sponsorOnly || sponsorBlock) && categories.isNotEmpty;
+  bool get needsPlayback => reloadEnabled || autoplayEnabled || segmentsEnabled;
 
   static bool validIp(String text) {
     final parts = text.split('.');
@@ -90,6 +95,8 @@ class Settings {
           : 1,
       delay: delay is int && delays.contains(delay) ? delay : 1,
       sponsorBlock: data['sponsorBlock'] == true,
+      sponsorOnly: data['sponsorOnly'] == true && data['diagnosis'] != true,
+      autoplay: data['autoplay'] == true,
       categories: keys is List
           ? Set.unmodifiable(
               SegmentCategory.values.where((c) => keys.contains(c.key)),
@@ -111,6 +118,8 @@ class Settings {
     'delay': delay,
     'attempts': attempts,
     'sponsorBlock': sponsorBlock,
+    'sponsorOnly': sponsorOnly,
+    'autoplay': autoplay,
     'categories': categories.map((c) => c.key).toList(),
   };
   Settings copyWith({
@@ -122,6 +131,8 @@ class Settings {
     int? delay,
     int? attempts,
     bool? sponsorBlock,
+    bool? sponsorOnly,
+    bool? autoplay,
     Set<SegmentCategory>? categories,
   }) => Settings(
     ip: ip ?? this.ip,
@@ -132,6 +143,8 @@ class Settings {
     delay: delay ?? this.delay,
     attempts: attempts ?? this.attempts,
     sponsorBlock: sponsorBlock ?? this.sponsorBlock,
+    sponsorOnly: sponsorOnly ?? this.sponsorOnly,
+    autoplay: autoplay ?? this.autoplay,
     categories: categories ?? this.categories,
   );
 }
@@ -193,8 +206,10 @@ class MediaStatus {
     this.ad = false,
     this.volume,
     this.hasVideo = false,
+    this.title,
   });
   final int revision;
+  final String? title;
   final bool? playing;
   final double? seconds, duration;
   final double speed;
@@ -211,6 +226,7 @@ class MediaStatus {
       seconds! < duration!;
   Map<String, Object?> toMap() => {
     'revision': revision,
+    'title': title,
     'playing': playing,
     'seconds': seconds,
     'duration': duration,
@@ -222,6 +238,7 @@ class MediaStatus {
   };
   factory MediaStatus.from(Map data) => MediaStatus(
     revision: data['revision'] as int,
+    title: data['title'] as String?,
     playing: data['playing'] as bool?,
     seconds: (data['seconds'] as num?)?.toDouble(),
     duration: (data['duration'] as num?)?.toDouble(),
