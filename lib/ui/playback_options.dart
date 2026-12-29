@@ -53,9 +53,32 @@ class PlaybackOptions extends StatelessWidget {
                     }
                   },
           ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<int>(
+            initialValue: settings.attempts,
+            decoration: const InputDecoration(
+              labelText: 'Maximaal aantal pogingen',
+              prefixIcon: Icon(Icons.repeat_rounded),
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (var n = 1; n <= Settings.maxAttempts; n++)
+                DropdownMenuItem(
+                  value: n,
+                  child: Text(n == 1 ? '1 poging' : '$n pogingen'),
+                ),
+            ],
+            onChanged: !enabled
+                ? null
+                : (value) {
+                    if (value != null) {
+                      control.save(settings.copyWith(attempts: value));
+                    }
+                  },
+          ),
           const SizedBox(height: 10),
           const Text(
-            'Vanaf het begin van de reclame, ook zonder skipgegevens. Je kunt de tijd tijdens het kijken aanpassen. Maximaal één poging per reclameblok en per minuut. Alleen met een recente positie. Een bekende afspeellijst wordt meegegeven.',
+            'Vanaf het begin van de reclame, ook zonder skipgegevens. Je kunt de tijd tijdens het kijken aanpassen. De limiet geldt per reclameblok én per minuut. Een volgende poging vereist opnieuw een actief reclamesignaal en minimaal 3 seconden tussenruimte. Bij een te vroege hervatting kan CastSkip de positie eenmaal corrigeren. Een bekende afspeellijst wordt meegegeven.',
           ),
         ],
         const Divider(height: 30),

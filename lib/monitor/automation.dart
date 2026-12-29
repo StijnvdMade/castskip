@@ -31,6 +31,9 @@ class Automation {
   String? _requested;
   List<Segment> _segments = const [];
   bool _closed = false;
+  bool visible = false;
+  bool get _enabled =>
+      !_settings.diagnosis && (visible || _settings.needsPlayback);
 
   void sync(Settings settings) {
     if (_closed) return;
@@ -49,7 +52,8 @@ class Automation {
         unawaited(_lookup(video!, playback.duration!, settings.categories));
       }
     }
-    if (!settings.needsPlayback) return;
+    if (!settings.reload || settings.diagnosis) playback.cancelCorrection();
+    if (!_enabled) return;
     _check();
   }
 
@@ -78,7 +82,7 @@ class Automation {
   }
 
   void _check() {
-    if (_closed || !_settings.needsPlayback) return;
+    if (_closed || !_enabled) return;
     final ad = playback.inBreak;
     _timer = Timer(
       Duration(milliseconds: ad || _segments.isNotEmpty ? 250 : 1000),
@@ -87,10 +91,33 @@ class Automation {
     if (busy()) return;
     if (ad) {
       if (_settings.reload && reloadAllowed()) {
-        final command = playback.takeReload(_settings.delay);
-        if (command != null) send(command);
+        final command = playback.takeReload(
+          _settings.delay,
+          limit: _settings.attempts,
+        );
+        if (command != null) {
+          log(
+            'Herladen · poging ${playback.attempts} van ${_settings.attempts}.',
+          );
+          send(command);
+          return;
+        }
+      }
+      if (_settings.reload && playback.checkAfterReload) {
+        _refresh(const Duration(seconds: 3));
       }
       return;
+    }
+    if (_settings.reload) {
+      if (playback.checkAfterReload) {
+        _refresh(const Duration(seconds: 3));
+        return;
+      }
+      final correction = playback.takeCorrection();
+      if (correction != null) {
+        send(correction);
+        return;
+      }
     }
     if (_settings.segmentsEnabled) {
       final match = playback.takeSegment(_segments);
@@ -100,11 +127,18 @@ class Automation {
         return;
       }
     }
-    // Ask only while an opt-in feature needs position data. Never seek or
-    // reload using the response to an old request without fresh playback.
-    if (playback.needsRefresh &&
-        (_lastRefresh == null ||
-            now() - _lastRefresh! >= const Duration(seconds: 15))) {
+    final interval = Duration(
+      seconds: _settings.reload
+          ? 5
+          : visible
+          ? 8
+          : 15,
+    );
+    if (playback.needsSample(interval)) _refresh(interval);
+  }
+
+  void _refresh(Duration interval) {
+    if (_lastRefresh == null || now() - _lastRefresh! >= interval) {
       _lastRefresh = now();
       send(const LoungeCommand.refresh());
     }

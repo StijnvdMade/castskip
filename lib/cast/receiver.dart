@@ -20,8 +20,10 @@ abstract interface class CastLink {
   Future<void> watch(
     String ip,
     void Function(Phase) phase,
-    void Function(String) ready,
-  );
+    void Function(String) ready, {
+    void Function(CastVolume?)? onVolume,
+  });
+  bool setVolume({double? level, bool? muted});
   void close();
 }
 
@@ -79,6 +81,41 @@ class Receiver implements CastLink {
   int _request = 0;
   String? _transport, _session, _screen;
   bool _awaitingPong = false;
+  void Function(CastVolume?)? _onVolume;
+  CastVolume? _volume;
+
+  @override
+  bool setVolume({double? level, bool? muted}) {
+    if (_volume == null ||
+        _screen == null ||
+        _done.isCompleted ||
+        (level == null) == (muted == null) ||
+        (level != null && (!level.isFinite || level < 0 || level > 1))) {
+      return false;
+    }
+    _send(_receiver, receiverNs, 'SET_VOLUME', {
+      'requestId': ++_request,
+      'volume': {'level': ?level, 'muted': ?muted},
+    });
+    return true;
+  }
+
+  void _reportVolume(Object? raw) {
+    CastVolume? current;
+    if (raw case {'level': final num level, 'muted': final bool muted}) {
+      if (level.isFinite &&
+          level >= 0 &&
+          level <= 1 &&
+          raw['controlType'] != 'fixed') {
+        current = (level: level.toDouble(), muted: muted);
+      }
+    }
+    if (_volume != current) {
+      _volume = current;
+      _onVolume?.call(current);
+    }
+  }
+
   late void Function(Phase) _phase;
   late void Function(String) _ready;
 
@@ -86,8 +123,10 @@ class Receiver implements CastLink {
   Future<void> watch(
     String ip,
     void Function(Phase) phase,
-    void Function(String) ready,
-  ) async {
+    void Function(String) ready, {
+    void Function(CastVolume?)? onVolume,
+  }) async {
+    _onVolume = onVolume;
     _phase = phase;
     _ready = ready;
     final stream = await _wire.open(ip).timeout(_timeout);
@@ -171,6 +210,7 @@ class Receiver implements CastLink {
         type == 'RECEIVER_STATUS') {
       final status = payload['status'];
       if (status is! Map) throw const FormatException('Cast-status');
+      _reportVolume(status['volume']);
       _response?.cancel();
       _response = null;
       final apps = status['applications'] ?? [];

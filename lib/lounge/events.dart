@@ -96,11 +96,13 @@ class AdUpdate extends PlaybackUpdate {
     this.description, {
     this.phase = AdPhase.unknown,
     this.contentId,
+    this.incomplete = false,
   });
   final bool enabled;
   final String description;
   final AdPhase phase;
   final String? contentId;
+  final bool incomplete;
 
   static String _safe(Object? value) {
     if (value is num || value is bool) return '$value';
@@ -141,6 +143,7 @@ class AdUpdate extends PlaybackUpdate {
       description,
       phase: phase,
       contentId: map['contentVideoId']?.toString(),
+      incomplete: state == null && !adPlaying && !explicit,
     );
   }
 }

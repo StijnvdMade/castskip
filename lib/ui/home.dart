@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../monitor/model.dart';
 import '../platform/control.dart';
 import 'discovery.dart';
+import 'media_panel.dart';
 import 'sheets.dart';
 import 'status_panel.dart';
+import 'updates.dart';
 
 class CastSkipApp extends StatefulWidget {
   const CastSkipApp({super.key, required this.control});
@@ -95,6 +97,12 @@ class _Home extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         StatusPanel(control),
+        if (state.media case final media? when !settings.diagnosis) ...[
+          const SizedBox(height: 14),
+          _Surface(
+            child: MediaPanel(control, media, key: ValueKey(media.revision)),
+          ),
+        ],
         const SizedBox(height: 14),
         _Surface(
           child: Column(
@@ -190,7 +198,7 @@ class _Home extends StatelessWidget {
             subtitle: Text(
               settings.diagnosis
                   ? 'Gepauzeerd voor diagnose'
-                  : 'Herladen ${settings.reload ? "na ${settings.delay} s" : "uit"} · SponsorBlock ${settings.segmentsEnabled ? "aan" : "uit"}',
+                  : 'Herladen ${settings.reload ? "na ${settings.delay} s (max. ${settings.attempts}×)" : "uit"} · SponsorBlock ${settings.segmentsEnabled ? "aan" : "uit"}',
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
           ),
@@ -281,6 +289,10 @@ class _Home extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 13),
+                          if (control.newer != null) ...[
+                            UpdateBanner(control),
+                            const SizedBox(height: 12),
+                          ],
                           if (control.error != null)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 12),

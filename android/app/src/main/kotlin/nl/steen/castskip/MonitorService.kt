@@ -23,6 +23,13 @@ import io.flutter.plugin.common.MethodChannel
 class MonitorService : Service() {
     // Keep only an elapsed-time deadline, without video or wall-clock data.
     private val preferences by lazy { getSharedPreferences("castskip", MODE_PRIVATE) }
+    private fun reloadDeadlines(now: Long): List<Long> {
+        val old = preferences.getLong("reloadAfter", 0L)
+        val saved = preferences.getStringSet("reloadDeadlines", emptySet()).orEmpty()
+        return (saved.mapNotNull { it.toLongOrNull() } + old)
+            .filter { it - now in 1L..60_000L }.sorted().takeLast(5)
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var engine: FlutterEngine? = null
     private var worker: MethodChannel? = null
@@ -83,17 +90,21 @@ class MonitorService : Service() {
         worker = MethodChannel(flutter.dartExecutor.binaryMessenger, "castskip/worker")
         worker?.setMethodCallHandler { call, result ->
             when (call.method) {
-                "cooldown" -> {
-                    val remaining = preferences.getLong("reloadAfter", 0L) - SystemClock.elapsedRealtime()
-                    result.success(if (remaining in 1L..60_000L) remaining else 0L)
+                "cooldowns" -> {
+                    val now = SystemClock.elapsedRealtime()
+                    result.success(reloadDeadlines(now).map { it - now })
                 }
                 "reloadAttempt" -> {
-                    preferences.edit().putLong("reloadAfter", SystemClock.elapsedRealtime() + 60_000).apply()
+                    val now = SystemClock.elapsedRealtime()
+                    val deadlines = reloadDeadlines(now) + (now + 60_000)
+                    preferences.edit().remove("reloadAfter")
+                        .putStringSet("reloadDeadlines", deadlines.map { it.toString() }.toSet()).apply()
                     result.success(null)
                 }
                 "ready" -> {
                     ready = true
-                    result.success(if (stopping) null else MonitorBridge.settings(this))
+                    result.success(if (stopping) null else MonitorBridge.settings(this) +
+                        ("mediaVisible" to MonitorBridge.visible))
                 }
                 "state" -> {
                     val snapshot = call.arguments as Map<*, *>
@@ -101,7 +112,12 @@ class MonitorService : Service() {
                     if (snapshot["running"] != true) {
                         finish(snapshot)
                     } else if (!stopping) {
+                        val last = MonitorBridge.last
                         MonitorBridge.publish(snapshot)
+                        if (last != null && last["detail"] == snapshot["detail"] &&
+                            last["title"] == snapshot["title"] && last["offer"] == snapshot["offer"]) {
+                            return@setMethodCallHandler
+                        }
                         try {
                             notifications.notify(notificationId, notification(snapshot))
                         } catch (_: SecurityException) {
@@ -115,6 +131,19 @@ class MonitorService : Service() {
         val bundle = FlutterInjector.instance().flutterLoader().findAppBundlePath()
         flutter.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint(bundle, "monitorMain"))
         handler.postDelayed({ if (!ready) fail() }, 15000)
+    }
+
+    fun visibility(visible: Boolean) {
+        if (ready && !stopping) worker?.invokeMethod("visible", visible)
+    }
+
+    fun media(request: Map<*, *>, result: MethodChannel.Result) {
+        val active = worker
+        if (!ready || stopping || active == null || !MonitorBridge.visible) {
+            result.success(false)
+            return
+        }
+        active.invokeMethod("media", request, result)
     }
 
     fun configure() {

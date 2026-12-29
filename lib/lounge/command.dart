@@ -1,5 +1,7 @@
+import '../monitor/model.dart';
+
 /// Lounge form keys are numbered together, including read-only requests.
-enum Action { skip, reload, seek, refresh }
+enum Action { skip, reload, seek, correct, remote, refresh }
 
 class LoungeCommand {
   const LoungeCommand.skip()
@@ -8,9 +10,19 @@ class LoungeCommand {
   const LoungeCommand.refresh()
     : action = Action.refresh,
       fields = const {'__sc': 'getNowPlaying'};
-  LoungeCommand.seek(double end)
-    : action = Action.seek,
-      fields = {'__sc': 'seekTo', '_newTime': '$end'};
+  LoungeCommand.seek(double end, {this.action = Action.seek})
+    : fields = {'__sc': 'seekTo', '_newTime': '$end'};
+  LoungeCommand.transport(MediaKey key)
+    : action = Action.remote,
+      fields = {
+        '__sc': switch (key) {
+          MediaKey.play ||
+          MediaKey.pause ||
+          MediaKey.previous ||
+          MediaKey.next => key.name,
+          _ => throw ArgumentError.value(key),
+        },
+      };
   LoungeCommand.reload(String id, int seconds, String? listId, int? index)
     : action = Action.reload,
       fields = {

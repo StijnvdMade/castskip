@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../monitor/model.dart';
 import '../platform/control.dart';
 import 'playback_options.dart';
+import 'updates.dart';
 
 Future<void> editIp(BuildContext context, Control control) async {
   final value = await showDialog<String>(
@@ -137,8 +138,10 @@ Future<void> showPreferences(BuildContext context, Control control) =>
                     label: const Text('Android-instellingen'),
                   ),
                   const Divider(height: 30),
+                  AboutCastSkip(control),
+                  const Divider(height: 30),
                   const Text(
-                    'CastSkip gebruikt de experimentele YouTube Lounge-API. Alleen je instellingen worden lokaal bewaard. Een verzonden verzoek bevestigt geen skip op de tv.',
+                    'CastSkip gebruikt de experimentele YouTube Lounge-API. Instellingen en de updatecontrole blijven lokaal bewaard. Een verzonden verzoek bevestigt geen skip op de tv.',
                   ),
                 ],
               );

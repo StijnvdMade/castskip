@@ -36,6 +36,7 @@ enum SegmentCategory {
 }
 
 class Settings {
+  static const maxAttempts = 5;
   static const delays = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
   const Settings({
     this.ip = '10.0.0.2',
@@ -44,6 +45,7 @@ class Settings {
     this.theme = Appearance.system,
     this.reload = false,
     this.delay = 1,
+    this.attempts = 1,
     this.sponsorBlock = false,
     this.categories = const {SegmentCategory.sponsor},
   });
@@ -52,7 +54,7 @@ class Settings {
   final bool diagnosis;
   final Appearance theme;
   final bool reload, sponsorBlock;
-  final int delay;
+  final int delay, attempts;
   final Set<SegmentCategory> categories;
   bool get segmentsEnabled =>
       !diagnosis && sponsorBlock && categories.isNotEmpty;
@@ -77,11 +79,15 @@ class Settings {
     final ip = data['ip'];
     final keys = data['categories'];
     final delay = data['delay'];
+    final attempts = data['attempts'];
     return Settings(
       ip: ip is String && validIp(ip) ? ip : const Settings().ip,
       automatic: data['automatic'] == true,
       diagnosis: data['diagnosis'] == true,
       reload: data['reload'] == true,
+      attempts: attempts is int && attempts >= 1 && attempts <= maxAttempts
+          ? attempts
+          : 1,
       delay: delay is int && delays.contains(delay) ? delay : 1,
       sponsorBlock: data['sponsorBlock'] == true,
       categories: keys is List
@@ -103,6 +109,7 @@ class Settings {
     'theme': theme.name,
     'reload': reload,
     'delay': delay,
+    'attempts': attempts,
     'sponsorBlock': sponsorBlock,
     'categories': categories.map((c) => c.key).toList(),
   };
@@ -113,6 +120,7 @@ class Settings {
     Appearance? theme,
     bool? reload,
     int? delay,
+    int? attempts,
     bool? sponsorBlock,
     Set<SegmentCategory>? categories,
   }) => Settings(
@@ -122,6 +130,7 @@ class Settings {
     theme: theme ?? this.theme,
     reload: reload ?? this.reload,
     delay: delay ?? this.delay,
+    attempts: attempts ?? this.attempts,
     sponsorBlock: sponsorBlock ?? this.sponsorBlock,
     categories: categories ?? this.categories,
   );
@@ -136,12 +145,14 @@ class Snapshot {
     this.seeks = 0,
     this.log = const [],
     this.offer,
+    this.media,
   });
   final Phase phase;
   final String detail;
   final int sent, reloads, seeks;
   final List<String> log;
   final int? offer;
+  final MediaStatus? media;
   bool get running => phase != Phase.idle && phase != Phase.error;
   Map<String, Object?> toMap() => {
     'phase': phase.name,
@@ -152,6 +163,7 @@ class Snapshot {
     'seeks': seeks,
     'log': log,
     'offer': offer,
+    'media': media?.toMap(),
     'running': running,
   };
   factory Snapshot.from(Map data) => Snapshot(
@@ -162,5 +174,65 @@ class Snapshot {
     seeks: data['seeks'] as int? ?? 0,
     log: List<String>.from(data['log'] as List),
     offer: data['offer'] as int?,
+    media: data['media'] is Map ? MediaStatus.from(data['media'] as Map) : null,
+  );
+}
+
+enum MediaKey { previous, play, pause, next, seek, volume, mute }
+
+typedef CastVolume = ({double level, bool muted});
+
+/// Only a temporary session/video number crosses the UI bridge, never an ID.
+class MediaStatus {
+  const MediaStatus({
+    required this.revision,
+    this.playing,
+    this.seconds,
+    this.duration,
+    this.speed = 1,
+    this.ad = false,
+    this.volume,
+    this.hasVideo = false,
+  });
+  final int revision;
+  final bool? playing;
+  final double? seconds, duration;
+  final double speed;
+  final bool ad, hasVideo;
+  final CastVolume? volume;
+
+  bool get canSeek =>
+      hasVideo &&
+      !ad &&
+      seconds != null &&
+      duration != null &&
+      duration! > 0 &&
+      seconds! >= 0 &&
+      seconds! < duration!;
+  Map<String, Object?> toMap() => {
+    'revision': revision,
+    'playing': playing,
+    'seconds': seconds,
+    'duration': duration,
+    'speed': speed,
+    'ad': ad,
+    'hasVideo': hasVideo,
+    'volume': volume?.level,
+    'muted': volume?.muted,
+  };
+  factory MediaStatus.from(Map data) => MediaStatus(
+    revision: data['revision'] as int,
+    playing: data['playing'] as bool?,
+    seconds: (data['seconds'] as num?)?.toDouble(),
+    duration: (data['duration'] as num?)?.toDouble(),
+    speed: (data['speed'] as num?)?.toDouble() ?? 1,
+    ad: data['ad'] == true,
+    hasVideo: data['hasVideo'] == true,
+    volume: data['volume'] is num
+        ? (
+            level: (data['volume'] as num).toDouble(),
+            muted: data['muted'] == true,
+          )
+        : null,
   );
 }
