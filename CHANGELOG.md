@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 0.4.0+4
+
+- Mediabediening op het hoofdscherm met een tijdlijn, tien seconden terug of vooruit, vorige en volgende video en afspelen of pauzeren. Volume en dempen lopen via Cast V2.
+- Herlaadlimiet instelbaar van één tot vijf per blok en per schuivende minuut. Herhalingen vereisen een nieuw actief signaal en minstens drie seconden tussenruimte.
+- De monitor bewaart een recente positie tijdens bufferen, herkent een gemelde startpositie van nul en past de wachttijd ook bij onvolledige skipgegevens toe. Bij gemeten achterstand op dezelfde hervatte video volgt hoogstens één positiecorrectie.
+- In-app melding bij een nieuwere openbare GitHub-build met ARM64-APK. Automatische controle bij openen of hervatten is uitschakelbaar. Handmatige controle en links naar de repository, releases en het LinkedIn-profiel van Stijn van der Made staan onder Instellingen.
+- Getest met gesimuleerde ontvangers. De eerste advertentie, hervatpositie, bedieningsopdrachten en Android-links moeten op het toestel worden gecontroleerd. Een vaste resolutie via Lounge is niet aangetoond.
+
 ## 0.3.0+3
 
 - Chromecast zoeken via Android NSD met apparaatnaam, privé-IP, handmatige terugval en keuze bij meerdere ontvangers. Geen nieuwe Android-permissies.
