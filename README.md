@@ -1,6 +1,6 @@
 # CastSkip voor Android
 
-CastSkip 0.5.1 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
+CastSkip 0.6.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
 
 **Experimenteel.** Een skipsignaal vereist `onAdStateChange` met expliciet `isSkipEnabled=true`. Een verzonden verzoek telt pas bij HTTP 2xx. Er is geen betrouwbaar bewijs van het resultaat op de tv. Controleer dit zelf. De werking op een Chromecast v3 en op OxygenOS 16 is nog niet aangetoond.
 
@@ -16,7 +16,7 @@ CastSkip 0.5.1 bedient de gewone overslaanknop van een **bestaande** YouTube-ses
 - Zet telefoon en Chromecast op hetzelfde vertrouwde netwerk. Gastnetwerken, clientisolatie of VPN kunnen lokale toegang blokkeren.
 - Tik op **Chromecast zoeken**. Android zoekt zes seconden via mDNS. Kies je eigen apparaat op naam en IP. Ontbreekt het in de lijst? Tik op **Chromecast** om het IPv4-adres handmatig in te voeren. Standaard staat hier `10.0.0.2`. Start daarna YouTube op die Chromecast. Alleen privé-adressen binnen 10/8, 172.16/12 en 192.168/16 zijn toegestaan.
 - Zet eerst **Diagnosemodus** aan en tik op **Start monitor**. Geef toestemming voor meldingen. Diagnose schakelt automatisch overslaan uit en blokkeert ook handmatige opdrachten. Kijk of de logregel met `isSkipEnabled=true` samenvalt met de echte knop op de tv.
-- Zet diagnose uit en wacht op een **nieuw** signaal voor **Nu overslaan** of de actie **Overslaan** in de melding. Automatisch overslaan is standaard uit. Test het pas na de handmatige controle.
+- Zet diagnose uit en wacht op een **nieuw** signaal voor **Skipknop gebruiken** of de actie **Overslaan** in de melding. Automatisch overslaan is standaard uit. Test het pas na de handmatige controle.
 - **Stop** in de melding of **Stop monitor** beëindigt alleen CastSkip. De app start of stopt geen Cast-app. In de standaardmodus blijft de wachtrij ongemoeid.
 - Het logboek bewaart maximaal 40 regels in het geheugen. Kopiëren plaatst ze op het systeemklembord. Er is geen uploadfunctie. Instellingen werken offline, voor een Lounge-sessie is internet nodig.
 
@@ -54,15 +54,18 @@ Schakel **Autoplay** in om maximaal één aanbeveling van YouTube aan de huidige
 
 ### Herlaadtruc bij reclame
 
-Zet de schakelaar aan en kies een wachttijd van 1 tot 30 seconden. De standaard is **1 seconde** vanaf de detectie van actieve reclame, ook als skipgegevens ontbreken. Bij een expliciet skipsignaal krijgt de gewone knop voorrang. Zet ook **Automatisch overslaan** aan als je die knop automatisch wilt laten bedienen.
+Na het koppelen zijn er twee aparte acties.
 
-De app probeert dezelfde video op de onthouden positie te herladen. Kies **Maximaal aantal pogingen** van 1 tot 5 (standaard 1). Bij 3 zijn er maximaal drie pogingen per herkend blok en in de afgelopen 60 seconden samen. Na de eerste poging wacht de app minimaal drie seconden en moet de ontvanger opnieuw actieve reclame melden. Een gewone skip heeft voorrang.
+- **Skipknop gebruiken** verstuurt alleen `skipAd` als YouTube de knop aanbiedt. De schakelaar **Automatisch overslaan** werkt onafhankelijk van herladen.
+- **Video herladen** vraagt dezelfde video aan vanaf de laatst betrouwbare positie, ook met automatisch herladen uit. De knop geeft aan wanneer de positie ontbreekt. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Gebruik voor de eerste proef een vervangbare wachtrij.
 
-CastSkip bewaart de laatste betrouwbare videopositie bij kort bufferen. Bij een terugval naar het begin, ook na meerdere nulmetingen, wacht de app op een nieuwe meting van de ontvanger. Zonder betrouwbare positie slaat CastSkip de herlaadpoging over. Alleen als YouTube de video uitdrukkelijk klaarzet vóór het afspelen, mag een eerste reclame een herlading op 0:00 veroorzaken.
+Voor automatisch herladen kies je **Afspeelopties → Herlaadtruc bij reclame**. Kies 1 tot 30 seconden vanaf de eerste actieve reclamemelding. Nieuwe installaties gebruiken 2 seconden. Een eerder opgeslagen keuze blijft geldig. Een gewone skip heeft voorrang. CastSkip herlaadt hoogstens één keer per reclameblok. **Pogingen per minuut** beperkt het aantal herladingen tot 1–5 in de afgelopen 60 seconden, inclusief handmatige pogingen. Er zit minstens drie seconden tussen pogingen.
 
-Na herladen wacht CastSkip op een positieve afspeeltijd van dezelfde video. Bij 2 tot 15 seconden achterstand binnen 15 seconden probeert de app één keer de positie te corrigeren. Bij een volledige herstart kan dit tot 35 seconden na herladen, zolang de ontvanger een tijd in de eerste twaalf seconden doorgeeft. Een videowissel, handmatige bediening of pauze annuleert het herstel.
+CastSkip vraagt in de gewone modus ongeveer elke twee seconden de afspeelstatus op, ook op de achtergrond. Bij reclame bevriest de app de tijd van de hoofdvideo. Losse terugvallen naar bijvoorbeeld 0,8 seconde vervangen de bewaarde positie niet. Automatisch herladen vereist een bekende afspeellijst of recente bevestiging dat er geen volgende video is. Bij onzekerheid over de wachtrij blijft de handmatige keuze beschikbaar. Livestreams, gepauzeerde reclame en onbetrouwbare posities blokkeren herladen.
 
-In het logboek staat het doel in seconden, bijvoorbeeld **Herladen · poging 1 van 3 · doel 94 s.** Dat hoort bij 1:34 op de tv. Bij een correctie zie je ook de positie vanwaar de app probeert terug te springen. Vergelijk beide tijden met de tv. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
+Als de ontvanger de startpositie negeert, mag CastSkip binnen 35 seconden één keer corrigeren. Daarvoor moeten twee afzonderlijke metingen laten zien dat dezelfde video met passende duur te vroeg verder speelt. Je kunt bewust terugzoeken, ook naar het begin. Een handmatige sprong, videowissel, relevante wijziging van de wachtrij of verbindingsverlies annuleert het herstel.
+
+Vergelijk de logregel **Herladen · doel 94 s.** met de tv, in dit voorbeeld 1:34. Bij **Hervatcorrectie** zie je ook de gemeten positie. Na een time-out is het resultaat onzeker. Controleer de tv voordat je verdergaat.
 
 ### SponsorBlock
 
@@ -118,7 +121,7 @@ Vul bij [Settings → Secrets and variables → Actions](https://github.com/Stij
 | `CASTSKIP_KEY_ALIAS` | Alias van je sleutel, in het voorbeeld `castskip` |
 | `CASTSKIP_KEY_PASSWORD` | Sleutelwachtwoord |
 
-Op main en bij een passende versietag zoals `v0.5.1` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
+Op main en bij een passende versietag zoals `v0.6.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
 
 Voor lokale releases stel je `CASTSKIP_KEYSTORE_PATH` in op het absolute pad en lever je de drie andere waarden via de procesomgeving aan. Gebruik `flutter build apk --release --target-platform android-arm64 --build-number 1001` met een voor jouw installatie passend nummer. Resultaat bij geldige ondertekening is `build/app/outputs/flutter-apk/app-release.apk`. Zonder sleutel is een lokale release niet ondertekend. Commit nooit je sleutel of geheime waarden.
 

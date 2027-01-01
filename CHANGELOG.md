@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 0.6.0+7
+
+- Aparte knoppen voor de gewone skip en handmatig herladen, ook als automatisch herladen uitstaat. De wachtrijwaarschuwing en redenen voor een geblokkeerde actie staan bij de bediening of in het logboek.
+- Automatisch herladen na 1–30 seconden, standaard 2 bij een nieuwe installatie. Maximaal één poging per reclameblok. Het opgeslagen maximum geldt nu per schuivende minuut. Automatische vervanging vereist een bekende lijst of recente bevestiging dat er geen volgende video is.
+- De monitor vraagt in de gewone modus ongeveer elke twee seconden de status op. De videoklok behoudt een betrouwbare positie bij gecachete meldingen, buffering en een verdachte terugval. Eén hervatcorrectie vereist twee afzonderlijke, consistente metingen.
+- Lounge-opdrachten gebruiken één wachtrij, vaste req0-velden en vooraf gereserveerde RID en ofs. Een time-out veroorzaakt geen automatische herhaling van de onzekere opdracht.
+- Gesimuleerde ontvangers en formuliercontroles geven nog geen zekerheid over de werking op een fysieke Chromecast.
+
 ## 0.5.1+6
 
 - De herlaadtruc weigert onbetrouwbare startposities, ook na meerdere nulmetingen, kort bufferen en een klok die lokaal verder telt. Een expliciet klaargezette video kan nog steeds een eerste reclame op 0:00 krijgen.

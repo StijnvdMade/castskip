@@ -1,6 +1,6 @@
 # Teststatus en acceptatie
 
-## Stand van 0.5.1
+## Stand van 0.6.0
 
 | Onderdeel | Geïmplementeerd | Mocktest | Android-build | Hardware | Experimenteel |
 |---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 | Vaste releasehandtekening | Configureerbaar | Lokale tijdelijke testsleutel | Ja | Update open | Sleutel vereist |
 | Bevestigde tv-skip | Geen betrouwbare bron bekend | Geen | Geen | Open | Ja |
 
-Lokale controles omvatten opmaak, Flutter-analyse, 88 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
+Lokale controles omvatten opmaak, Flutter-analyse, 110 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
 
 ## Praktijkproef met OnePlus 11 en Chromecast v3
 
@@ -46,6 +46,8 @@ Noteer per proef de build, OxygenOS-versie, ontvangerfirmware, tijd, waargenomen
 
 ## Praktijkproef voor 0.4.0
 
+Vanaf 0.6.0 geldt de ingestelde limiet per minuut over verschillende reclameblokken. Per blok is er hoogstens één poging.
+
 - Test met twee advertenties van 15 seconden. Vergelijk bij limiet 1 en 3 het begin van de eerste advertentie, tijdstip van de eerste poging, aantal pogingen, het oorspronkelijke tijdstip van de video en de werkelijk hervatte positie. Controleer het logboek op een enkele correctie bij 5–10 seconden achterstand. Controleer ook een eerste reclame zonder bekende positie en een herlaadpoging gevolgd door een gewone skip.
 - Speel een video af, pauzeer, sleep de tijdlijn en gebruik de knoppen voor tien seconden terug of vooruit, vorige en volgende. Test een wachtrij van één en meerdere video's en controleer bediening na een videowissel.
 - Test bij laag volume de schuif, dempen en het herstellen van het geluid. Controleer of de app reageert als een andere telefoon het volume verandert. Herhaal met actieve reclame en diagnose.
@@ -64,8 +66,18 @@ De bewaarde broncode onder `reference/legacy_flutter` vermeldt 0.1.0 en bevat al
 
 1. Laat een langere video ten minste een minuut spelen. Kies eerst één poging en één seconde wachttijd. Noteer de tijd bij de reclame en vergelijk die met het doel in de logregel **Herladen**. De duur van de reclame mag niet meetellen.
 2. Bij een terugval naar het begin hoort een gemelde 0:00 op zichzelf geen correctie te verbruiken. Controleer zodra de video echt speelt de eventuele logregel **Hervatcorrectie** en de uiteindelijke tijd op de tv. Bij een onbetrouwbare positie vóór reclame hoort **Geen herlading** in het logboek.
-3. Herhaal met drie pogingen, een dubbele reclame en een later beschikbaar skipsignaal. Controleer doel, tijd tussen pogingen en hervatpositie. Test ook een pauze, een andere video en een eerste reclame vóór aanvang.
+3. Herhaal met een minuutlimiet van drie, een dubbele reclame en een later beschikbaar skipsignaal. Controleer doel, tijd tussen pogingen en hervatpositie. Test ook een pauze, een andere video en een eerste reclame vóór aanvang.
 4. Houd tijdens de vergelijking maar één monitor actief. Noteer bij afwijkingen alleen de versie, tijden en relevante logregels. Deel geen video-ID's of sessiegegevens.
+
+## Praktijkproef voor 0.6.0
+
+De simulaties in `test/monitor/resume_test.dart` omvatten onder meer een meting van 405 seconden, drie seconden verder afspelen en een terugval naar 0,8 seconde bij de overgang naar reclame. Na twaalf seconden reclame blijft het doel 408 seconden. In een tweede proef op 405 seconden onderbreekt een actieve reclame de meetreeks van 0,8 en 2,8 seconden. Bij een volgend actief signaal blijft het doel 405 seconden. Bij een expliciet reclame-einde of een verlopen klok volstaat de losse 2,8 ook niet als nieuw doel. Controleer daarnaast de volgende situaties op de tv met één actieve monitor en een vervangbare wachtrij.
+
+1. Zet automatisch herladen uit. Vergelijk **Skipknop gebruiken** bij een echte skipknop en **Video herladen** bij een andere reclame. Controleer de melding wanneer de positie ontbreekt. Kijk of de lijst en index op de tv behouden blijven.
+2. Schakel de herlaadtruc in, begin met twee seconden en probeer ook 1 en 30. Vergelijk bij een onderbreking midden in een langere video de tijd vlak voor de reclame met **Herladen · doel**. Test ook na bufferen, tijdens een gepauzeerde reclame en bij twee advertenties achter elkaar. Controleer maximaal één poging per blok en de voorrang van een gewone skip.
+3. Bij een terugval naar het begin of vijf tot tien seconden achterstand hoort hoogstens één **Hervatcorrectie** te volgen nadat de hoofdvideo weer aantoonbaar speelt. Controleer de uiteindelijke tijd op de tv. Herhaal met handmatig zoeken naar nul, een andere video en een gewijzigde wachtrij. Geen oude correctie mag alsnog worden uitgevoerd.
+4. Controleer bij onbekende wachtrij **Geen herlading** in het logboek en probeer de handmatige actie. Verbreek wifi tijdens herladen en controleer dat een onzekere opdracht na herstel niet blind wordt herhaald.
+5. Herhaal met het scherm vergrendeld. Let op de achtergrondverbinding, batterij en dataverbruik bij de frequentere statusvragen. Controleer afzonderlijk dat **Alleen SponsorBlock** en diagnose geen herlaad- of correctieopdracht versturen.
 
 ## Uitgesteld tot na acceptatie
 
