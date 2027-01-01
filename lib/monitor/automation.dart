@@ -134,7 +134,8 @@ class Automation {
         );
         if (command != null) {
           log(
-            'Herladen · poging ${playback.attempts} van ${_settings.attempts}.',
+            'Herladen · poging ${playback.attempts} van ${_settings.attempts} '
+            '· doel ${command.fields['_currentTime']} s.',
           );
           send(command);
           return;
@@ -150,8 +151,13 @@ class Automation {
         _refresh(const Duration(seconds: 3));
         return;
       }
+      final before = playback.position;
       final correction = playback.takeCorrection();
       if (correction != null) {
+        log(
+          'Hervatcorrectie · van ${before?.floor()} s '
+          'naar ${correction.fields['_newTime']} s.',
+        );
         send(correction);
         return;
       }

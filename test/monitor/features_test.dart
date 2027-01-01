@@ -104,6 +104,8 @@ void main() {
     now += const Duration(seconds: 4);
     expect(player.takeReload(1, limit: 2)!.fields['_currentTime'], '94');
     player.apply([content(position: 0)]);
+    expect(player.takeCorrection(), isNull);
+    player.apply([content(position: 1)]);
     expect(player.takeCorrection()!.fields['_newTime'], '94.0');
   });
 
@@ -162,17 +164,17 @@ void main() {
     ]) {
       player = Playback(() => now);
       reload();
-      player.apply([item, content(position: 0)]);
+      player.apply([item, content(position: 0), content(position: 1)]);
       expect(player.takeCorrection(), isNull);
     }
     player = Playback(() => now);
     reload();
     player.manualChange();
-    player.apply([content(position: 0)]);
+    player.apply([content(position: 0), content(position: 1)]);
     expect(player.takeCorrection(), isNull);
     reload();
     now += const Duration(seconds: 36);
-    player.apply([content(position: 0)]);
+    player.apply([content(position: 0), content(position: 1)]);
     expect(player.takeCorrection(), isNull);
   });
 
@@ -391,7 +393,7 @@ void main() {
     expect(session.commands.single.action, Action.reload);
     monitor.configure(only);
     monitor.configure(regular);
-    session.events.add([end, content(position: 0)]);
+    session.events.add([end, content(position: 0), content(position: 1)]);
     await t.pump();
     expect(session.commands, hasLength(1));
     monitor.stop();
@@ -403,6 +405,8 @@ void main() {
     expect(player.takeCorrection(), isNull);
     now += const Duration(seconds: 1);
     player.apply([content(position: 0)]);
+    expect(player.takeCorrection(), isNull);
+    player.apply([content(position: 1)]);
     expect(player.takeCorrection()!.fields['_newTime'], '94.0');
   });
   test(

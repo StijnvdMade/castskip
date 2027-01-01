@@ -12,7 +12,9 @@ class Playback {
   final Duration Function() now;
   static const freshness = Duration(seconds: 30);
   String? video, _listId, title;
-  bool _suspiciousStart = false;
+  // A receiver can repeat the loading clock across multiple Lounge polls.
+  // Track this per video, independently of the projected media-panel clock.
+  bool _pastStart = false, _resetSample = false;
   int? _index;
   double? duration, _seconds;
   double _speed = 1;
@@ -61,6 +63,7 @@ class Playback {
   final _attempted = <Segment>{};
 
   bool get inBreak => _began != null;
+  bool get missingReloadPosition => inBreak && _resume == null && !_blocked;
   bool get canLookup =>
       video != null && !_restricted && duration != null && duration! > 0;
   bool needsSample(Duration interval) =>
@@ -81,9 +84,12 @@ class Playback {
     // that send an anonymous onStateChange before the next nowPlaying.
     if (_correctionUntil == null || _confirmedContent || _blocked) return false;
     final left = _correctionUntil! - now();
+    // Avoid polling across a fresh ad signal. If the receiver never sends
+    // ad-end, a stale signal must not suppress all subsequent status checks.
+    final active = _confirmedActive;
     return left > Duration.zero &&
         left <= _recoveryWindow - const Duration(seconds: 2) &&
-        (!inBreak || _confirmedActive == null);
+        (active == null || now() - active > const Duration(seconds: 5));
   }
 
   double? get position {
@@ -152,10 +158,9 @@ class Playback {
       revision++;
     }
     _confirmedActive = now();
-    if (ad.enabled) {
-      _blocked = true;
-      cancelCorrection();
-    }
+    // Supersede further reloads, but keep the target of an already sent
+    // setPlaylist until we know where the main video actually resumed.
+    if (ad.enabled) _blocked = true;
   }
 
   // A buffering/cued transition can precede the very first ad. Hold the
@@ -163,7 +168,7 @@ class Playback {
   double? _frozen;
   Duration? _frozenAt;
   double? get _anchor {
-    if (video == null || _restricted || _suspiciousStart) return null;
+    if (video == null || _restricted || _resetSample) return null;
     final value =
         position ??
         (_frozenAt != null && now() - _frozenAt! <= freshness ? _frozen : null);
@@ -214,7 +219,8 @@ class Playback {
       queue.reset(videoChanged: true);
       cancelCorrection();
       title = null;
-      _suspiciousStart = false;
+      _pastStart = false;
+      _resetSample = false;
       _frozenAt = null;
       video = validVideoId(v.id) ? v.id : null;
       _listId = null;
@@ -230,9 +236,12 @@ class Playback {
     if (video == null) return;
     final previous = position;
     if (v.id == video && v.title != null) title = v.title;
-    if (v.state == 1 && v.seconds != null) {
-      // A single reset timestamp just before adPlaying is not safe to reload.
-      _suspiciousStart = previous != null && previous > 15 && v.seconds! < 3;
+    if ((previous ?? 0) >= 3) _pastStart = true;
+    if ((v.state == 1 || v.state == 2) && v.seconds != null) {
+      if (v.seconds! >= 3) _pastStart = true;
+      // Only a new receiver sample can make the reload target reliable.
+      // A zero in a playing/paused status can also occur on a cold attach.
+      _resetSample = v.seconds! < 1 || (_pastStart && v.seconds! < 3);
     }
     _uncertain = false;
     if (v.listId != null) {
@@ -255,11 +264,14 @@ class Playback {
       if (previous != null) {
         _frozen = previous;
         _frozenAt = _lastSample;
-      } else if (_frozenAt == null &&
+      } else if (!_pastStart &&
+          _frozenAt == null &&
           v.id == video &&
           v.seconds != null &&
-          (v.state == 3 || v.state == 5) &&
+          v.state == 5 &&
           canLookup) {
+        // Only an explicitly cued video can establish a pre-roll at zero.
+        // Buffering by itself provides no trustworthy starting position.
         _frozen = v.seconds;
         _frozenAt = now();
       }
@@ -289,10 +301,13 @@ class Playback {
           now() - _identifiedAfterReload! <= const Duration(seconds: 3) &&
           v.duration != null &&
           _expectedDuration != null;
-      // An anonymous zero can be a loading placeholder. Wait for an
-      // identified sample or actual playback progress in that case.
-      final confirmed = v.id == video || (paired && (v.seconds ?? 0) > 0);
-      _confirmedContent = confirmed && _playing && position != null;
+      // Even nowPlaying with the right ID can briefly say "playing at 0"
+      // while setPlaylist is still loading. Do not spend the one seek then.
+      _confirmedContent =
+          (v.id == video || paired) &&
+          _playing &&
+          (v.seconds ?? 0) > 0 &&
+          position != null;
       if (_confirmedContent && !_matchesRewind(position!)) {
         // The first echo of the old time can precede the actual restart.
         final echo =
@@ -362,6 +377,11 @@ class Playback {
     }
     final current = now();
     final elapsed = current - _began!;
+    if (recovering &&
+        _correctionUntil! - current >
+            _recoveryWindow - const Duration(seconds: 3)) {
+      return null;
+    }
     if (elapsed < Duration(seconds: delay) ||
         elapsed > Duration(seconds: attempts == 0 ? 32 : 50)) {
       return null;

@@ -260,10 +260,16 @@ class Monitor {
 
   void _apply(List<PlaybackUpdate> batch) {
     final automation = _automation!;
+    final wasInBreak = automation.playback.inBreak;
     final updates = automation.playback.apply(
       batch,
       autoplay: _settings.autoplayEnabled,
     );
+    if (_settings.reloadEnabled &&
+        !wasInBreak &&
+        automation.playback.missingReloadPosition) {
+      _record('Geen herlading · geen betrouwbare videopositie.');
+    }
     if (!_settings.sponsorOnly) _offers(updates);
     if ((_settings.sponsorOnly || updates.isEmpty) && batch.isNotEmpty) {
       _publish(state.phase, state.detail);
