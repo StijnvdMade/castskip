@@ -1,6 +1,6 @@
 # CastSkip voor Android
 
-CastSkip 0.5.0 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
+CastSkip 0.5.1 bedient de gewone overslaanknop van een **bestaande** YouTube-sessie op je eigen Chromecast. Het gebruikt Cast V2 op je wifi-netwerk en de ongedocumenteerde YouTube Lounge-API via internet. Er is geen eigen server, login, root of Python nodig.
 
 **Experimenteel.** Een skipsignaal vereist `onAdStateChange` met expliciet `isSkipEnabled=true`. Een verzonden verzoek telt pas bij HTTP 2xx. Er is geen betrouwbaar bewijs van het resultaat op de tv. Controleer dit zelf. De werking op een Chromecast v3 en op OxygenOS 16 is nog niet aangetoond.
 
@@ -58,7 +58,11 @@ Zet de schakelaar aan en kies een wachttijd van 1 tot 30 seconden. De standaard 
 
 De app probeert dezelfde video op de onthouden positie te herladen. Kies **Maximaal aantal pogingen** van 1 tot 5 (standaard 1). Bij 3 zijn er maximaal drie pogingen per herkend blok en in de afgelopen 60 seconden samen. Na de eerste poging wacht de app minimaal drie seconden en moet de ontvanger opnieuw actieve reclame melden. Een gewone skip heeft voorrang.
 
-De laatst bekende positie blijft bij kort bufferen beschikbaar. Een expliciete startpositie van nul kan ook voor de eerste reclame worden gebruikt. Zonder recente videopositie wordt geen herlaadverzoek verzonden. Meldt dezelfde video na herladen binnen 15 seconden dat hij 2 tot 15 seconden te vroeg is hervat, dan probeert CastSkip één keer naar de bewaarde positie te springen. Start de video helemaal opnieuw, dan mag de app tot 35 seconden na de poging één correctie sturen bij een bevestigde positie in de eerste twaalf seconden van dezelfde video. Een videowissel, handmatige bediening of pauze annuleert het herstel. Een bekende afspeellijst en index worden meegegeven. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
+CastSkip bewaart de laatste betrouwbare videopositie bij kort bufferen. Bij een terugval naar het begin, ook na meerdere nulmetingen, wacht de app op een nieuwe meting van de ontvanger. Zonder betrouwbare positie slaat CastSkip de herlaadpoging over. Alleen als YouTube de video uitdrukkelijk klaarzet vóór het afspelen, mag een eerste reclame een herlading op 0:00 veroorzaken.
+
+Na herladen wacht CastSkip op een positieve afspeeltijd van dezelfde video. Bij 2 tot 15 seconden achterstand binnen 15 seconden probeert de app één keer de positie te corrigeren. Bij een volledige herstart kan dit tot 35 seconden na herladen, zolang de ontvanger een tijd in de eerste twaalf seconden doorgeeft. Een videowissel, handmatige bediening of pauze annuleert het herstel.
+
+In het logboek staat het doel in seconden, bijvoorbeeld **Herladen · poging 1 van 3 · doel 94 s.** Dat hoort bij 1:34 op de tv. Bij een correctie zie je ook de positie vanwaar de app probeert terug te springen. Vergelijk beide tijden met de tv. **YouTube kan de wachtrij wijzigen of opnieuw reclame tonen.** Probeer het eerst met een korte, vervangbare wachtrij.
 
 ### SponsorBlock
 
@@ -114,7 +118,7 @@ Vul bij [Settings → Secrets and variables → Actions](https://github.com/Stij
 | `CASTSKIP_KEY_ALIAS` | Alias van je sleutel, in het voorbeeld `castskip` |
 | `CASTSKIP_KEY_PASSWORD` | Sleutelwachtwoord |
 
-Op main en bij een passende versietag zoals `v0.5.0` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
+Op main en bij een passende versietag zoals `v0.5.1` gebruikt de workflow deze secrets. Een gedeeltelijke configuratie of fout wachtwoord laat de build falen. Zonder secrets of bij pull requests wordt de aparte test-APK gebouwd met expliciet `CASTSKIP_TEST_APK=true` en AOT-compilatie. Bescherm main en versietags tegen onvertrouwde wijzigingen. Houd bij een privérepository rekening met de inbegrepen GitHub Actions-minuten. Er is geen betaalde dienst vereist.
 
 Voor lokale releases stel je `CASTSKIP_KEYSTORE_PATH` in op het absolute pad en lever je de drie andere waarden via de procesomgeving aan. Gebruik `flutter build apk --release --target-platform android-arm64 --build-number 1001` met een voor jouw installatie passend nummer. Resultaat bij geldige ondertekening is `build/app/outputs/flutter-apk/app-release.apk`. Zonder sleutel is een lokale release niet ondertekend. Commit nooit je sleutel of geheime waarden.
 

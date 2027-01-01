@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.5.1+6
+
+- De herlaadtruc weigert onbetrouwbare startposities, ook na meerdere nulmetingen, kort bufferen en een klok die lokaal verder telt. Een expliciet klaargezette video kan nog steeds een eerste reclame op 0:00 krijgen.
+- Na herladen wacht de eenmalige hervatcorrectie op een positieve tijdmelding van dezelfde spelende video. Een latere gewone skip krijgt voorrang en behoudt de positie van een al verzonden herlading.
+- Het logboek vermeldt de doelpositie in seconden, een eventuele correctie en het ontbreken van een betrouwbare positie. De werking op een fysieke Chromecast is nog te controleren.
+
 ## 0.5.0+5
 
 - Het herstel na herladen herkent ook een volledige herstart van dezelfde video. De oorspronkelijke positie blijft beschikbaar bij tijdelijke lege statussen en opeenvolgende pogingen. Eén verdachte nulmeting vlak vóór een reclame mag geen herlading vanaf het begin veroorzaken. Een intro op 0:00 kan de hervatcorrectie niet meer verdringen.

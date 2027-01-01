@@ -1,6 +1,6 @@
 # Teststatus en acceptatie
 
-## Stand van 0.5.0
+## Stand van 0.5.1
 
 | Onderdeel | Geïmplementeerd | Mocktest | Android-build | Hardware | Experimenteel |
 |---|---|---|---|---|---|
@@ -15,14 +15,14 @@
 | SponsorBlock | Ja | Hashprefix, categorieën, grenzen, seek, fouten en annuleren | Ja | API en tv open | Ja |
 | Handmatige mediabediening en volume | Ja | Widget, sessiewissel, Lounge en Cast-berichten | Ja | Open | Ja |
 | GitHub-updates en profiel | Ja | Releasefilter, versie, offline, melding en links | Ja | Android-browser open | Nee |
-| Herstel na herstart op 0:00 | Ja | Lege status, oude tijd, aparte ID en tijd, pauze en videowissel | Ja | Open | Ja |
+| Herstel na herstart op 0:00 | Ja | Herhaalde nul, bufferen, oude tijd, aparte ID en tijd, pauze, videowissel en skip na herladen | Ja | Open | Ja |
 | Titel bij afspelen | Ja | Directe en late titel, lange titel | Ja | oEmbed en ontvanger open | Ja |
 | Optionele Autoplay | Ja | Lege wachtrij, wijziging, beperking en annulering | Ja | Open | Ja |
 | Alleen SponsorBlock | Ja | Modi, geblokkeerde acties, categorieën en tabletweergave | Ja | Tablet open | Nee |
 | Vaste releasehandtekening | Configureerbaar | Lokale tijdelijke testsleutel | Ja | Update open | Sleutel vereist |
 | Bevestigde tv-skip | Geen betrouwbare bron bekend | Geen | Geen | Open | Ja |
 
-Lokale controles omvatten opmaak, Flutter-analyse, 76 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
+Lokale controles omvatten opmaak, Flutter-analyse, 88 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
 
 ## Praktijkproef met OnePlus 11 en Chromecast v3
 
@@ -57,6 +57,15 @@ Noteer per proef de build, OxygenOS-versie, ontvangerfirmware, tijd, waargenomen
 - **Titel.** Controleer bij twee opeenvolgende video's, ook met lange titels, of de titel overeenkomt. Herhaal bij een ontbrekende titel, tijdens reclame en na wisselen van app. In de Cloud-omgeving gaf de netwerkproxy HTTP 403 bij een live oEmbed-test. De ontvangst via YouTube is nog onbevestigd.
 - **Autoplay.** Controleer met en zonder eigen volgende video. Voeg ook handmatig een video toe voordat de aanbeveling wordt verwerkt. Controleer de volgorde op de tv. Zet Autoplay uit, ook wanneer er al een aanbeveling staat. Zonder gegevens over wachtrij of aanbeveling mag niets worden toegevoegd.
 - **Alleen SponsorBlock.** Zet alle gewone automatisering aan en kies daarna deze modus. Controleer of de tablet alleen de ontvanger, monitor en segmentkeuze toont en de melding uitsluitend Stop biedt. Test een bekend segment, een film zonder segmenten en een wisseling van categorie. Vergrendel de tablet, open Home Assistant en controleer later de verbinding. Controleer na opnieuw openen en terugschakelen het behoud van voorkeuren.
+
+## Praktijkproef voor 0.5.1
+
+De bewaarde broncode onder `reference/legacy_flutter` vermeldt 0.1.0 en bevat alleen de gewone skipopdracht. Het gedrag van andere installaties met dat versienummer kan ervan afwijken. De eerste controleerbare herlaadopdracht in deze Git-geschiedenis staat in 0.3.0. Een test met nagebootst HTTP-verkeer vergelijkt de verzonden velden, inclusief positie, lijst en index.
+
+1. Laat een langere video ten minste een minuut spelen. Kies eerst één poging en één seconde wachttijd. Noteer de tijd bij de reclame en vergelijk die met het doel in de logregel **Herladen**. De duur van de reclame mag niet meetellen.
+2. Bij een terugval naar het begin hoort een gemelde 0:00 op zichzelf geen correctie te verbruiken. Controleer zodra de video echt speelt de eventuele logregel **Hervatcorrectie** en de uiteindelijke tijd op de tv. Bij een onbetrouwbare positie vóór reclame hoort **Geen herlading** in het logboek.
+3. Herhaal met drie pogingen, een dubbele reclame en een later beschikbaar skipsignaal. Controleer doel, tijd tussen pogingen en hervatpositie. Test ook een pauze, een andere video en een eerste reclame vóór aanvang.
+4. Houd tijdens de vergelijking maar één monitor actief. Noteer bij afwijkingen alleen de versie, tijden en relevante logregels. Deel geen video-ID's of sessiegegevens.
 
 ## Uitgesteld tot na acceptatie
 
