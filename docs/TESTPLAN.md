@@ -1,6 +1,6 @@
 # Teststatus en acceptatie
 
-## Stand van 0.6.0
+## Stand van 0.6.1
 
 | Onderdeel | Geïmplementeerd | Mocktest | Android-build | Hardware | Experimenteel |
 |---|---|---|---|---|---|
@@ -9,7 +9,7 @@
 | Handmatig, automatisch, diagnose, cooldown | Ja | Ja | Ja | Open | Ja |
 | Stop, IP-wijziging en opnieuw koppelen | Ja | Ja | Ja | Open | Ja |
 | Thema, IP, logboek en servicebediening | Ja | Flutter-widgets en nagebootst platformkanaal | Ja | Open | Nee |
-| Service, locks en meldingsacties | Ja | Alleen de Flutter-kant | Ja | Open | Ja |
+| Service, locks en meldingsacties | Ja | Hersteloptie, tijdelijke fouten, netwerkherstel en Stop in Flutter | Ja | Android-callbacks en procesherstel open | Ja |
 | Chromecast zoeken en kiezen | Ja | Gesimuleerd platformkanaal, selectie, duplicaten, geen resultaten | Ja | NSD open | Ja |
 | Herlaadtruc | Ja | Timer, positie, lijst, wijzigingen, limieten en skipvoorrang | Ja | Open | Ja |
 | SponsorBlock | Ja | Hashprefix, categorieën, grenzen, seek, fouten en annuleren | Ja | API en tv open | Ja |
@@ -17,18 +17,18 @@
 | GitHub-updates en profiel | Ja | Releasefilter, versie, offline, melding en links | Ja | Android-browser open | Nee |
 | Herstel na herstart op 0:00 | Ja | Herhaalde nul, bufferen, oude tijd, aparte ID en tijd, pauze, videowissel en skip na herladen | Ja | Open | Ja |
 | Titel bij afspelen | Ja | Directe en late titel, lange titel | Ja | oEmbed en ontvanger open | Ja |
-| Optionele Autoplay | Ja | Lege wachtrij, wijziging, beperking en annulering | Ja | Open | Ja |
+| Optionele Autoplay | Ja | Wachtrij, herhaalde statussen, aanbevelingen, openbare pagina en annulering | Ja | YouTube en tv open | Ja |
 | Alleen SponsorBlock | Ja | Modi, geblokkeerde acties, categorieën en tabletweergave | Ja | Tablet open | Nee |
 | Vaste releasehandtekening | Configureerbaar | Lokale tijdelijke testsleutel | Ja | Update open | Sleutel vereist |
 | Bevestigde tv-skip | Geen betrouwbare bron bekend | Geen | Geen | Open | Ja |
 
-Lokale controles omvatten opmaak, Flutter-analyse, 110 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
+Lokale controles omvatten opmaak, Flutter-analyse, 138 automatische tests, ARM64-compilatie en controle van de pakketmetadata en de handtekening. Een lokale test met een zelfondertekende TLS-nepontvanger bereikte de verwachte test-screenId. De tests in CI gebruiken geen echt LAN-apparaat, geen echte advertentiedata en geen YouTube-login. Een build is geen installatietest.
 
 ## Praktijkproef met OnePlus 11 en Chromecast v3
 
 Noteer per proef de build, OxygenOS-versie, ontvangerfirmware, tijd, waargenomen tv-knop, appstatus, aantal verzonden verzoeken en het tv-resultaat. Gebruik geen tokens of video-ID's in een rapport.
 
-1. Installeer op de CPH2449. Weiger meldingen, controleer de uitleg en geef daarna toestemming. Probeer een fout adres en corrigeer dit. Controleer behoud van IP, thema en diagnose na heropening en procesherstart. De monitor mag na procesverlies niet zelf starten.
+1. Installeer op de CPH2449. Weiger meldingen, controleer de uitleg en geef daarna toestemming. Probeer een fout adres en corrigeer dit. Controleer behoud van IP, thema en diagnose na heropening en procesherstart. Met Monitor herstellen uit mag de monitor na procesverlies niet zelf starten.
 2. Start diagnose zonder actieve YouTube-sessie. De monitor hoort te wachten. Start casting vanaf een andere telefoon. Controleer dat de huidige wachtrij en afspeelpositie intact blijven en dat de oorspronkelijke telefoon de bediening behoudt.
 3. Vergelijk bij een gewone korte video, een niet-overslaanbare advertentie en een overslaanbare advertentie de logtijden met de tv. Diagnose mag nooit een verzoek versturen. Noteer of isSkipEnabled daadwerkelijk verschijnt en wanneer het verdwijnt.
 4. Schakel diagnose uit. Test de handmatige knop en los daarvan de actie in de melding bij een volgende aanbieding. Tik ook snel twee keer. Verwacht maximaal één verzoek per aanbod. Controleer de tv onafhankelijk van de HTTP-teller. Herhaal met automatisch overslaan en met twee opeenvolgende advertenties.
@@ -78,6 +78,18 @@ De simulaties in `test/monitor/resume_test.dart` omvatten onder meer een meting 
 3. Bij een terugval naar het begin of vijf tot tien seconden achterstand hoort hoogstens één **Hervatcorrectie** te volgen nadat de hoofdvideo weer aantoonbaar speelt. Controleer de uiteindelijke tijd op de tv. Herhaal met handmatig zoeken naar nul, een andere video en een gewijzigde wachtrij. Geen oude correctie mag alsnog worden uitgevoerd.
 4. Controleer bij onbekende wachtrij **Geen herlading** in het logboek en probeer de handmatige actie. Verbreek wifi tijdens herladen en controleer dat een onzekere opdracht na herstel niet blind wordt herhaald.
 5. Herhaal met het scherm vergrendeld. Let op de achtergrondverbinding, batterij en dataverbruik bij de frequentere statusvragen. Controleer afzonderlijk dat **Alleen SponsorBlock** en diagnose geen herlaad- of correctieopdracht versturen.
+
+## Praktijkproef voor 0.6.1
+
+In de simulaties kon versie 0.6.0 de toevoeging blijven uitstellen bij herhaalde statusmeldingen, vroege aanbevelingen verliezen en een SponsorBlock-sprong tot aan het video-einde uitvoeren. De tests in `test/monitor/autoplay_test.dart` dekken deze volgordes af. De livecontrole van een openbare YouTube-pagina liep in de Cloud tegen HTTP 403 van de netwerkproxy aan. De structuur en foutafhandeling zijn getest met nagebootste pagina’s.
+
+1. Gebruik één CastSkip-monitor. Zet Autoplay aan en SponsorBlock uit. Start een losse video zonder eigen vervolgvideo. Controleer al tijdens het afspelen de Autoplay-regels in het logboek en de zichtbare wachtrij. Noteer of de volgende video werkelijk begint. Een HTTP-antwoord bewijst dat niet.
+2. Herhaal met een zelf gekozen volgende video en voeg ook tijdens de wachttijd handmatig iets toe. Controleer volgorde en aantal. Test ook na een herlading, tijdens reclame en bij een wisseling van video of verbinding.
+3. Probeer dezelfde video met SponsorBlock aan, eerst met alleen Sponsoring en daarna met Outro. Bij een segment dat doorloopt tot in de laatste drie seconden mag geen automatische sprong plaatsvinden. Controleer de eindtijd op de tv en zoek in het logboek naar **laatste videometing**. Een meting die enkele seconden eerder binnenkwam is geen bewijs van een onderbreking.
+4. Herhaal met het scherm vergrendeld. Controleer daarna dat uitgeschakelde Autoplay, diagnose en Alleen SponsorBlock geen aanbeveling ophalen of toevoegen. Deel bij afwijkingen alleen de versie, tijden en relevante logregels.
+5. Zet op de OnePlus 11 de achtergrondactiviteit aan en start de monitor. Test vijftien minuten met een andere app op de voorgrond en vijftien minuten met het scherm uit. Gebruik bekende SponsorBlock-segmenten en vergelijk een herlaadpoging met de tv. Controleer bij terugkomst het logboek vóór het afsluiten. Noteer vooral de regel vóór een nieuwe reeks Cast verbinden, MDX ophalen en Lounge koppelen.
+6. Verbreek wifi en herstel de verbinding. Controleer één hersteltraject, geen dubbele opdrachten en de voortgang van SponsorBlock. Controleer dat een kort gemist antwoord in dezelfde sessie kan herstellen. Test ook Stop tijdens het wachten en een werkelijke wijziging van de Cast-sessie.
+7. Test met Monitor herstellen uit en aan, steeds na opnieuw starten van de monitor. Controleer na door Android veroorzaakt procesverlies of de service met toestemming herstelt. Geforceerd stoppen is een afzonderlijk geval en moet de service beëindigen. Controleer ook Stop vanuit de melding en een herstart van het toestel.
 
 ## Uitgesteld tot na acceptatie
 

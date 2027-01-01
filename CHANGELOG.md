@@ -1,5 +1,15 @@
 # Wijzigingen
 
+## 0.6.1+8
+
+- Een gemiste periodieke Cast- of MDX-controle en een kortstondige verbindingsfout bij een Lounge-poll of statusvraag krijgen een tweede kans. Onzekere afspeelopdrachten worden niet herhaald.
+- Android meldt terugkerende netwerktoegang aan de actieve monitor. Bij een mislukte SponsorBlock-aanvraag volgt maximaal één extra poging. Nieuwe logregels onderscheiden de bron van de storing en de voor- of achtergrond.
+- Onder Achtergrondactiviteit staan de Android-batterijstatus en de optionele schakelaar Monitor herstellen. Vanaf de volgende start mag Android de actieve service na procesverlies herstellen. Dit vraagt nog een proef op OxygenOS.
+- Autoplay kan nu ook werken bij herhaalde identieke wachtrijmeldingen, een vroege aanbeveling bij het koppelen en wachtrijgegevens tijdens een eerste reclame. Een SponsorBlock-sprong bewaart recente wachtrijgegevens tot een nieuwe afspeelmeting.
+- Bij ingeschakelde Autoplay en een bevestigde lege vervolgqueue kan CastSkip een ontbrekende aanbeveling opvragen via de openbare YouTube-videopagina. Een wijziging van video, wachtrij of modus maakt een lopende aanvraag ongeldig.
+- SponsorBlock laat segmenten die tot in de laatste drie seconden lopen volledig afspelen. Het logboek vermeldt Autoplay-beslissingen, segmentdoelen en waar mogelijk de laatste meting bij een gemeld einde.
+- De werkelijke overgang op de Chromecast en de openbare aanbeveling vragen nog een praktijkproef.
+
 ## 0.6.0+7
 
 - Aparte knoppen voor de gewone skip en handmatig herladen, ook als automatisch herladen uitstaat. De wachtrijwaarschuwing en redenen voor een geblokkeerde actie staan bij de bediening of in het logboek.
