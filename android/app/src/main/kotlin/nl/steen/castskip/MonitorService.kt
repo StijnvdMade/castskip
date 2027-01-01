@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -44,9 +46,39 @@ class MonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var allowRestore = false
+    private var restored = false
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var observing = false
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        private var blocked = false
+
+        override fun onAvailable(network: Network) {
+            notifyRestored()
+        }
+
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            if (this.blocked && !blocked) notifyRestored()
+            this.blocked = blocked
+        }
+
+        private fun notifyRestored() {
+            handler.post {
+                if (ready && !stopping && MonitorBridge.service === this@MonitorService) {
+                    worker?.invokeMethod("networkRestored", null)
+                }
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val optedIn = preferences.getBoolean("restoreMonitor", false)
+        val restore = intent == null && optedIn && preferences.getBoolean("monitorActive", false)
         when {
-            intent?.action == "start" && engine == null -> {
+            (intent?.action == "start" || restore) && engine == null && !stopping -> {
+                allowRestore = optedIn
+                restored = restore
+                preferences.edit().putBoolean("monitorActive", allowRestore).apply()
                 try {
                     startMonitoring()
                 } catch (_: Exception) {
@@ -58,7 +90,10 @@ class MonitorService : Service() {
             intent.action == "stop" -> stopMonitoring()
             intent.action == "skip" -> skip(intent.getIntExtra("offer", -1))
         }
-        return START_NOT_STICKY
+        // Never replay a notification action. Only Android can recreate
+        // the previously started service with a null intent.
+        return if (!stopping && engine != null && allowRestore && optedIn) START_STICKY
+            else START_NOT_STICKY
     }
 
     @Suppress("DEPRECATION")
@@ -77,6 +112,12 @@ class MonitorService : Service() {
             startForeground(notificationId, note)
         }
         MonitorBridge.publish(starting)
+        try {
+            connectivity.registerDefaultNetworkCallback(network)
+            observing = true
+        } catch (_: RuntimeException) {
+            // Timed reconnects also work on devices that refuse callbacks.
+        }
 
         awake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CastSkip:monitor")
@@ -104,7 +145,7 @@ class MonitorService : Service() {
                 "ready" -> {
                     ready = true
                     result.success(if (stopping) null else MonitorBridge.settings(this) +
-                        ("mediaVisible" to MonitorBridge.visible))
+                        mapOf("mediaVisible" to MonitorBridge.visible, "restored" to restored))
                 }
                 "state" -> {
                     val snapshot = call.arguments as Map<*, *>
@@ -159,6 +200,7 @@ class MonitorService : Service() {
     fun stopMonitoring() {
         if (stopping) return
         stopping = true
+        preferences.edit().remove("monitorActive").apply()
         if (ready) worker?.invokeMethod("stop", null)
         handler.postDelayed({ finish(state("idle", "Monitor gestopt.", false)) }, if (ready) 1500L else 0L)
     }
@@ -176,6 +218,7 @@ class MonitorService : Service() {
     private fun finish(snapshot: Map<*, *>) {
         if (MonitorBridge.service !== this) return
         stopping = true
+        preferences.edit().remove("monitorActive").apply()
         handler.removeCallbacksAndMessages(null)
         MonitorBridge.publish(snapshot)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -183,6 +226,15 @@ class MonitorService : Service() {
     }
 
     override fun onDestroy() {
+        stopping = true
+        if (observing) {
+            try {
+                connectivity.unregisterNetworkCallback(network)
+            } catch (_: RuntimeException) {
+                // Already removed by the system.
+            }
+            observing = false
+        }
         handler.removeCallbacksAndMessages(null)
         if (MonitorBridge.service === this) {
             MonitorBridge.service = null

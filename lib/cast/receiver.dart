@@ -80,7 +80,8 @@ class Receiver implements CastLink {
   StreamSubscription<CastMessage>? _messages;
   int _request = 0;
   String? _transport, _session, _screen;
-  bool _awaitingPong = false;
+  int _unanswered = 0;
+  bool _receivedStatus = false;
   void Function(CastVolume?)? _onVolume;
   CastVolume? _volume;
 
@@ -147,11 +148,13 @@ class Receiver implements CastLink {
       _status();
       _heartbeat = Timer.periodic(const Duration(seconds: 8), (timer) {
         try {
-          if (_awaitingPong) throw TimeoutException('PONG');
-          _awaitingPong = true;
+          if (_unanswered >= 2) throw TimeoutException('PONG');
+          _unanswered++;
           _send(_receiver, heartbeatNs, 'PING');
           if (_response == null) _status();
-          if (_screen != null && timer.tick % 3 == 0) _askMdx();
+          if (_screen != null && _mdxTimeout == null && timer.tick % 3 == 0) {
+            _askMdx();
+          }
         } catch (error) {
           _fail(error);
         }
@@ -181,13 +184,33 @@ class Receiver implements CastLink {
 
   void _connect(String id) =>
       _send(id, connectionNs, 'CONNECT', {'origin': <String, Object>{}});
-  void _status() {
-    _response = Timer(_timeout, () => _fail(TimeoutException('GET_STATUS')));
+  // During an established session tolerate one late maintenance reply.
+  // Initial discovery, explicit CLOSE and changed identity still fail fast.
+  void _status({bool retry = false}) {
+    _response = Timer(_timeout, () {
+      if (_done.isCompleted) return;
+      if (!_receivedStatus || retry) {
+        return _fail(TimeoutException('GET_STATUS'));
+      }
+      try {
+        _status(retry: true);
+      } catch (error) {
+        _fail(error);
+      }
+    });
     _send(_receiver, receiverNs, 'GET_STATUS', {'requestId': ++_request});
   }
 
-  void _askMdx() {
-    _mdxTimeout = Timer(_timeout, () => _fail(TimeoutException('MDX')));
+  void _askMdx({bool retry = false}) {
+    _mdxTimeout = Timer(_timeout, () {
+      if (_done.isCompleted) return;
+      if (_screen == null || retry) return _fail(TimeoutException('MDX'));
+      try {
+        _askMdx(retry: true);
+      } catch (error) {
+        _fail(error);
+      }
+    });
     _send(_transport!, mdxNs, 'getMdxSessionStatus', {'requestId': ++_request});
   }
 
@@ -202,7 +225,9 @@ class Receiver implements CastLink {
     final type = payload['type'];
     if (message.namespace == heartbeatNs) {
       if (type == 'PING') _send(source, heartbeatNs, 'PONG');
-      if (type == 'PONG' && source == _receiver) _awaitingPong = false;
+      if (source == _receiver && (type == 'PONG' || type == 'PING')) {
+        _unanswered = 0;
+      }
     } else if (message.namespace == connectionNs && type == 'CLOSE') {
       throw const SocketException('CLOSE');
     } else if (message.namespace == receiverNs &&
@@ -210,6 +235,8 @@ class Receiver implements CastLink {
         type == 'RECEIVER_STATUS') {
       final status = payload['status'];
       if (status is! Map) throw const FormatException('Cast-status');
+      _unanswered = 0;
+      _receivedStatus = true;
       _reportVolume(status['volume']);
       _response?.cancel();
       _response = null;
@@ -260,6 +287,7 @@ class Receiver implements CastLink {
         throw MissingMdx();
       }
       _mdxTimeout?.cancel();
+      _mdxTimeout = null;
       if (_screen == null) {
         _screen = id;
         _ready(id);

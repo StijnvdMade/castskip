@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import '../cast/receiver.dart';
@@ -64,6 +65,9 @@ class Monitor {
   }
 
   void visible(bool value) {
+    if (_visible != value && state.running) {
+      _record(value ? 'App op de voorgrond.' : 'App op de achtergrond.');
+    }
     _visible = value;
     final automation = _automation;
     if (automation == null) return;
@@ -164,7 +168,25 @@ class Monitor {
   Settings _settings = const Settings();
   Timer? _retry, _expiry, _nextPoll;
   int _generation = 0, _failures = 0, _sent = 0;
-  bool _sending = false;
+  bool _sending = false, _retryOnNetwork = false, _refreshFailed = false;
+  String get _location => _visible ? 'voorgrond' : 'achtergrond';
+
+  void networkRestored() {
+    if (!state.running) return;
+    if (_retryOnNetwork && _retry?.isActive == true) {
+      _retry?.cancel();
+      _retryOnNetwork = false;
+      _record('Netwerk terug · verbinding herstellen op de $_location.');
+      _connect();
+    } else {
+      _automation?.networkRestored();
+    }
+  }
+
+  void serviceRestored() {
+    _record('Android heeft de actieve monitor opnieuw gestart.');
+  }
+
   Snapshot state = const Snapshot();
 
   void start(Settings settings) {
@@ -233,9 +255,9 @@ class Monitor {
           if (_automation != null) _publish(state.phase, state.detail);
         },
       );
-      _failed(generation, SessionChanged());
+      _failed(generation, SessionChanged(), source: 'Cast');
     } catch (error) {
-      _failed(generation, error);
+      _failed(generation, error, source: 'Cast');
     }
   }
 
@@ -269,11 +291,15 @@ class Monitor {
       _apply(updates);
       unawaited(_poll(generation, lounge));
     } catch (error) {
-      _failed(generation, error);
+      _failed(generation, error, source: 'Lounge koppelen');
     }
   }
 
-  Future<void> _poll(int generation, LoungeLink lounge) async {
+  Future<void> _poll(
+    int generation,
+    LoungeLink lounge, {
+    bool retry = false,
+  }) async {
     try {
       final batch = await lounge.poll();
       if (generation != _generation) return;
@@ -283,7 +309,22 @@ class Monitor {
         if (generation == _generation) unawaited(_poll(generation, lounge));
       });
     } catch (error) {
-      _failed(generation, error);
+      if (generation != _generation) return;
+      // A long poll has no player side effects. One replacement poll can
+      // retain the same ACK, command offsets, content clock and segments.
+      if (!retry && _transportFailure(error)) {
+        _record(
+          'Lounge-poll · $_location · ${safeReason(error)} Nieuwe poll in dezelfde sessie.',
+        );
+        _publish(state.phase, state.detail);
+        _nextPoll = Timer(const Duration(seconds: 1), () {
+          if (generation == _generation) {
+            unawaited(_poll(generation, lounge, retry: true));
+          }
+        });
+        return;
+      }
+      _failed(generation, error, source: 'Lounge-poll');
     }
   }
 
@@ -393,7 +434,10 @@ class Monitor {
     try {
       await lounge.send(command);
       if (generation != _generation) return false;
-      if (kind == Action.refresh) return true;
+      if (kind == Action.refresh) {
+        _refreshFailed = false;
+        return true;
+      }
       _sending = false;
       if (kind == Action.skip || kind == Action.reload || kind == Action.seek) {
         _sent++;
@@ -407,23 +451,42 @@ class Monitor {
       }
       return true;
     } catch (error) {
-      if (generation == _generation &&
-          error is TimeoutException &&
-          kind != Action.refresh) {
+      if (generation != _generation) return false;
+      if (kind == Action.refresh &&
+          !_refreshFailed &&
+          _transportFailure(error)) {
+        _refreshFailed = true;
+        _record(
+          '$label · $_location · ${safeReason(error)} Volgende meting afwachten.',
+        );
+        _publish(state.phase, state.detail);
+        return false;
+      }
+      if (error is TimeoutException && kind != Action.refresh) {
         _record('$label · time-out, uitkomst onbekend. Geen herhaling.');
       }
-      _failed(generation, error);
+      _failed(generation, error, source: label);
       return false;
     }
   }
 
-  void _failed(int generation, Object error) {
+  bool _transportFailure(Object error) =>
+      error is TimeoutException ||
+      error is SocketException ||
+      error is HttpException;
+
+  void _failed(int generation, Object error, {required String source}) {
     if (generation != _generation) return;
-    final stage = state.phase.label;
+    final stage = switch (error) {
+      TimeoutException(message: 'GET_STATUS') => 'Cast-status',
+      TimeoutException(message: 'MDX') => 'MDX-controle',
+      TimeoutException(message: 'PONG') => 'Cast-heartbeat',
+      _ => source,
+    };
     if (_automation?.playback.recovering == true) _awaitingContent = true;
     _cancel();
     if (error is SessionChanged) _gate.reset();
-    final reason = '$stage · ${safeReason(error)}';
+    final reason = '$stage · $_location · ${safeReason(error)}';
     if (!recoverable(error)) {
       _show(Phase.error, reason);
       return;
@@ -437,6 +500,7 @@ class Monitor {
       Phase.retrying,
       '$reason Nieuwe poging over ${(wait.inMilliseconds / 1000).ceil()} s ($failures/5).',
     );
+    _retryOnNetwork = _transportFailure(error);
     _retry = Timer(wait, _connect);
   }
 
@@ -482,9 +546,11 @@ class Monitor {
     _automation = null;
     _commands.cancelPending();
     _commands = CommandQueue();
+    _refreshFailed = false;
     _sending = false;
     _clearOffer();
     _retry?.cancel();
+    _retryOnNetwork = false;
     _nextPoll?.cancel();
     _lounge?.close();
     _lounge = null;

@@ -157,6 +157,79 @@ void main() {
       receiver.close();
     },
   );
+  testWidgets(
+    'valid status survives missing pong and a late MDX check without rebinding',
+    (t) async {
+      final wire = Wire();
+      final receiver = Receiver(wire: wire);
+      final screens = <String>[];
+      final watch = receiver.watch('10.0.0.2', (_) {}, screens.add);
+      await t.pump();
+      void mdx() => wire.inbox.add(
+        const CastMessage('active', '*', mdxNs, {
+          'type': 'mdxSessionStatus',
+          'data': {'screenId': 'same'},
+        }),
+      );
+      wire.status('active');
+      mdx();
+      await t.pump();
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(seconds: 8));
+        wire.status('active');
+        await t.pump();
+      }
+      await t.pump(const Duration(seconds: 2));
+      expect(
+        wire.sent.where((m) => m.payload['type'] == 'getMdxSessionStatus'),
+        hasLength(3),
+      );
+      mdx();
+      await t.pump();
+      await t.pump(const Duration(seconds: 6));
+      wire.status('active');
+      await t.pump();
+      expect(screens, ['same']);
+      receiver.close();
+      await watch;
+    },
+  );
+
+  testWidgets(
+    'an established receiver can miss one status but must eventually answer',
+    (t) async {
+      final wire = Wire();
+      final receiver = Receiver(wire: wire);
+      final done = expectLater(
+        receiver.watch('10.0.0.2', (_) {}, (_) {}),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'stage',
+            'GET_STATUS',
+          ),
+        ),
+      );
+      await t.pump();
+      wire.status();
+      await t.pump();
+      for (var i = 0; i < 3; i++) {
+        await t.pump(const Duration(seconds: 8));
+        wire.inbox.add(
+          const CastMessage('receiver-0', '*', heartbeatNs, {'type': 'PONG'}),
+        );
+        await t.pump();
+      }
+      expect(
+        wire.sent.where((m) => m.payload['type'] == 'GET_STATUS'),
+        hasLength(3),
+      );
+      await t.pump(const Duration(seconds: 4));
+      await done;
+      receiver.close();
+    },
+  );
+
   testWidgets('silent Cast times out and releases timers', (t) async {
     final receiver = Receiver(wire: Wire());
     final done = expectLater(

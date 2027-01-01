@@ -129,8 +129,32 @@ Future<void> showPreferences(BuildContext context, Control control) =>
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Monitor herstellen'),
+                    subtitle: const Text(
+                      'Android mag de actieve monitor na procesverlies opnieuw starten. Geldt vanaf de volgende start van de monitor.',
+                    ),
+                    value: control.settings.restoreMonitor,
+                    onChanged: control.busy
+                        ? null
+                        : (value) => control.save(
+                            control.settings.copyWith(restoreMonitor: value),
+                          ),
+                  ),
+                  if (control.backgroundRestricted ||
+                      control.batteryOptimized != null)
+                    Text(
+                      control.backgroundRestricted
+                          ? 'Android beperkt de achtergrondactiviteit.'
+                          : control.batteryOptimized!
+                          ? 'Android-batterijoptimalisatie is actief.'
+                          : 'CastSkip is vrijgesteld van Android-batterijoptimalisatie.',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                  const SizedBox(height: 6),
                   const Text(
-                    'Op OxygenOS kun je bij Batterijgebruik de achtergrondactiviteit toestaan. Houd meldingen aan voor de stopknop. De monitor kan extra batterij gebruiken.',
+                    'Sta op OxygenOS onder Batterijgebruik achtergrondactiviteit toe. Houd meldingen aan voor de stopknop. De monitor kan extra batterij gebruiken.',
                   ),
                   TextButton.icon(
                     onPressed: control.openSettings,

@@ -1,12 +1,14 @@
 package nl.steen.castskip
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,7 +23,7 @@ internal object MonitorBridge {
 
     fun publish(snapshot: Map<*, *>) {
         last = snapshot
-        ui?.invokeMethod("state", snapshot)
+        if (visible) ui?.invokeMethod("state", snapshot)
     }
 
     fun settings(context: Context): Map<String, Any?> {
@@ -29,6 +31,7 @@ internal object MonitorBridge {
         return mapOf(
             "ip" to prefs.getString("ip", "10.0.0.2"),
             "automatic" to prefs.getBoolean("automatic", false),
+            "restoreMonitor" to prefs.getBoolean("restoreMonitor", false),
             "diagnosis" to prefs.getBoolean("diagnosis", false),
             "reload" to prefs.getBoolean("reload", false),
             "delay" to prefs.getInt("delay", 2),
@@ -50,6 +53,9 @@ class MainActivity : FlutterActivity() {
         val info = packageManager.getPackageInfo(packageName, 0)
         return mapOf(
             "version" to info.versionName,
+            "batteryOptimized" to !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+            "backgroundRestricted" to (Build.VERSION.SDK_INT >= 28 &&
+                getSystemService(ActivityManager::class.java).isBackgroundRestricted),
             "build" to info.versionCode,
             "autoUpdates" to prefs.getBoolean("autoUpdates", true),
             "lastCheck" to prefs.getLong("lastCheck", 0L),
@@ -109,6 +115,7 @@ class MainActivity : FlutterActivity() {
                         getSharedPreferences("castskip", MODE_PRIVATE).edit()
                             .putString("ip", call.argument<String>("ip"))
                             .putBoolean("automatic", call.argument<Boolean>("automatic") == true)
+                            .putBoolean("restoreMonitor", call.argument<Boolean>("restoreMonitor") == true)
                             .putBoolean("diagnosis", call.argument<Boolean>("diagnosis") == true)
                             .putBoolean("reload", call.argument<Boolean>("reload") == true)
                             .putInt("delay", call.argument<Int>("delay") ?: 2)

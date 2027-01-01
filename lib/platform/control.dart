@@ -22,6 +22,8 @@ Future<void> runWorker() async {
   );
   channel.setMethodCallHandler((call) async {
     switch (call.method) {
+      case 'networkRestored':
+        monitor.networkRestored();
       case 'visible':
         monitor.visible(call.arguments == true);
       case 'media':
@@ -36,6 +38,7 @@ Future<void> runWorker() async {
   });
   final config = await channel.invokeMapMethod('ready');
   if (config != null) {
+    if (config['restored'] == true) monitor.serviceRestored();
     monitor.visible(config['mediaVisible'] == true);
     monitor.start(Settings.from(config));
   }
@@ -63,7 +66,11 @@ class Control extends ChangeNotifier {
   String? updateMessage;
   bool checking = false, autoUpdates = true;
   int _checkedAt = 0;
+  bool? batteryOptimized;
+  bool backgroundRestricted = false;
   void _app(Map data) {
+    batteryOptimized = data['batteryOptimized'] as bool?;
+    backgroundRestricted = data['backgroundRestricted'] == true;
     if (build == 0) {
       version = data['version'] as String? ?? '';
       build = data['build'] as int? ?? 0;

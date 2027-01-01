@@ -62,6 +62,32 @@ void main() {
   });
 
   testWidgets(
+    'service restoration is opt-in and saved with existing settings',
+    (t) async {
+      settings = const Settings(
+        reload: true,
+        sponsorBlock: true,
+        autoplay: true,
+      );
+      expect(Settings.from({}).restoreMonitor, isFalse);
+      await launch(t);
+      await t.tap(find.byTooltip('Instellingen'));
+      await t.pumpAndSettle();
+      final option = find.text('Monitor herstellen');
+      await t.ensureVisible(option);
+      await t.pumpAndSettle();
+      await t.tap(option);
+      await t.pumpAndSettle();
+      expect(settings.restoreMonitor, isTrue);
+      expect(
+        settings.reload && settings.sponsorBlock && settings.autoplay,
+        isTrue,
+      );
+      expect(calls.where((call) => call.method == 'start'), isEmpty);
+    },
+  );
+
+  testWidgets(
     'invalid IP is rejected, keyboard edit is saved on a small device',
     (t) async {
       await launch(t, size: const Size(320, 600));

@@ -22,7 +22,10 @@ abstract interface class Transport {
 }
 
 class Https implements Transport {
-  final _client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  // Never cancel an in-flight command when just the RPC stream times out.
+  HttpClient? _commands, _events;
+  static HttpClient _client() =>
+      HttpClient()..connectionTimeout = const Duration(seconds: 10);
 
   @override
   Future<String> post(
@@ -31,8 +34,10 @@ class Https implements Transport {
     String body,
     Duration timeout,
   ) {
+    final poll = uri.queryParameters['RID'] == 'rpc';
+    final client = poll ? (_events ??= _client()) : (_commands ??= _client());
     Future<String> request() async {
-      final req = await _client.postUrl(uri);
+      final req = await client.postUrl(uri);
       req.followRedirects = false;
       headers.forEach(req.headers.set);
       req.add(utf8.encode(body));
@@ -53,14 +58,24 @@ class Https implements Transport {
     return request().timeout(
       timeout,
       onTimeout: () {
-        close();
+        client.close(force: true);
+        if (poll) {
+          _events = null;
+        } else {
+          _commands = null;
+        }
         throw TimeoutException('Lounge');
       },
     );
   }
 
   @override
-  void close() => _client.close(force: true);
+  void close() {
+    _events?.close(force: true);
+    _events = null;
+    _commands?.close(force: true);
+    _commands = null;
+  }
 }
 
 abstract interface class LoungeLink {

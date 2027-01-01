@@ -42,6 +42,7 @@ class Settings {
   const Settings({
     this.ip = '10.0.0.2',
     this.automatic = false,
+    this.restoreMonitor = false,
     this.diagnosis = false,
     this.theme = Appearance.system,
     this.reload = false,
@@ -53,7 +54,7 @@ class Settings {
     this.categories = const {SegmentCategory.sponsor},
   });
   final String ip;
-  final bool automatic;
+  final bool automatic, restoreMonitor;
   final bool diagnosis;
   final Appearance theme;
   final bool reload, sponsorBlock, sponsorOnly, autoplay;
@@ -89,6 +90,7 @@ class Settings {
     return Settings(
       ip: ip is String && validIp(ip) ? ip : const Settings().ip,
       automatic: data['automatic'] == true,
+      restoreMonitor: data['restoreMonitor'] == true,
       diagnosis: data['diagnosis'] == true,
       reload: data['reload'] == true,
       attempts: attempts is int && attempts >= 1 && attempts <= maxAttempts
@@ -113,6 +115,7 @@ class Settings {
   Map<String, Object> toMap() => {
     'ip': ip,
     'automatic': automatic,
+    'restoreMonitor': restoreMonitor,
     'diagnosis': diagnosis,
     'theme': theme.name,
     'reload': reload,
@@ -126,6 +129,7 @@ class Settings {
   Settings copyWith({
     String? ip,
     bool? automatic,
+    bool? restoreMonitor,
     bool? diagnosis,
     Appearance? theme,
     bool? reload,
@@ -138,6 +142,7 @@ class Settings {
   }) => Settings(
     ip: ip ?? this.ip,
     automatic: automatic ?? this.automatic,
+    restoreMonitor: restoreMonitor ?? this.restoreMonitor,
     diagnosis: diagnosis ?? this.diagnosis,
     theme: theme ?? this.theme,
     reload: reload ?? this.reload,

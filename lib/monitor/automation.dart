@@ -45,6 +45,30 @@ class Automation {
   int? _reasonRevision;
   final Duration _started;
   SegmentSource? _pending;
+  Timer? _segmentRetry;
+  bool _retriedSegments = false;
+
+  void networkRestored() {
+    if (_closed || _segmentRetry?.isActive != true) return;
+    _segmentRetry?.cancel();
+    _retrySegments();
+  }
+
+  void _retrySegments() {
+    if (_closed ||
+        _pending != null ||
+        _requested == null ||
+        !_settings.segmentsEnabled ||
+        !playback.canLookup) {
+      return;
+    }
+    _retriedSegments = true;
+    log('SponsorBlock · Segmenten opnieuw opvragen.');
+    unawaited(
+      _lookup(playback.video!, playback.duration!, _settings.categories),
+    );
+  }
+
   String? _requested;
   List<Segment> _segments = const [];
   bool _closed = false;
@@ -83,6 +107,8 @@ class Automation {
         ? '$video/${playback.duration}/${settings.categories.map((c) => c.key).join(",")}'
         : null;
     if (_requested != key) {
+      _segmentRetry?.cancel();
+      _retriedSegments = false;
       _pending?.close();
       _pending = null;
       _requested = key;
@@ -201,6 +227,9 @@ class Automation {
     } catch (_) {
       if (!_closed && _pending == client) {
         log('SponsorBlock niet bereikbaar. De monitor blijft actief.');
+        if (!_retriedSegments) {
+          _segmentRetry = Timer(const Duration(seconds: 15), _retrySegments);
+        }
       }
     } finally {
       if (_pending == client) _pending = null;
@@ -282,6 +311,7 @@ class Automation {
 
   void close() {
     _closed = true;
+    _segmentRetry?.cancel();
     _recommendation?.close();
     _recommendation = null;
     _titles?.close();
