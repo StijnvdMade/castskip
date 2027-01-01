@@ -82,6 +82,46 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+  testWidgets(
+    'manual reload and skip use different controls on a compact device',
+    (t) async {
+      initial = const Snapshot(
+        phase: Phase.monitoring,
+        media: MediaStatus(revision: 17, hasVideo: true, ad: true),
+      );
+      await launch(t, size: const Size(320, 640));
+      expect(settings.reload, isFalse);
+      await t.ensureVisible(find.text('Video herladen'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('wachtrij wijzigen'), findsOneWidget);
+      await t.tap(find.text('Video herladen'));
+      await t.pumpAndSettle();
+      expect(calls.last.method, 'media');
+      expect(calls.last.arguments, {
+        'revision': 17,
+        'key': 'reload',
+        'value': null,
+      });
+      expect(calls.where((c) => c.method == 'skip'), isEmpty);
+      await update(
+        t,
+        const Snapshot(
+          phase: Phase.monitoring,
+          media: MediaStatus(
+            revision: 18,
+            ad: true,
+            reloadIssue: 'Geen betrouwbare videopositie.',
+          ),
+        ),
+      );
+      await t.ensureVisible(find.text('Video herladen'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Video herladen'));
+      expect(find.text('Geen betrouwbare videopositie.'), findsOneWidget);
+      expect(calls.where((c) => c.method == 'media'), hasLength(1));
+      expect(t.takeException(), isNull);
+    },
+  );
   testWidgets('notification denial blocks start and shows settings', (t) async {
     permission = false;
     await launch(t);
@@ -94,13 +134,13 @@ void main() {
     'start, available notification, manual offer and Stop state from service',
     (t) async {
       await launch(t);
-      await t.tap(find.text('Nu overslaan'));
+      await t.tap(find.text('Skipknop gebruiken'));
       expect(calls.map((e) => e.method), isNot(contains('skip')));
       await t.tap(find.text('Start monitor'));
       await t.pump();
       expect(calls.map((e) => e.method), contains('start'));
       await update(t, const Snapshot(phase: Phase.available, offer: 7));
-      await t.tap(find.text('Nu overslaan'));
+      await t.tap(find.text('Skipknop gebruiken'));
       await t.pump();
       expect(calls.last.method, 'skip');
       expect(calls.last.arguments, 7);
@@ -191,7 +231,7 @@ void main() {
       await t.tap(find.text('Herlaadtruc bij reclame'));
       await t.pumpAndSettle();
       expect(settings.reload, isTrue);
-      await t.tap(find.text('1 s').hitTestable());
+      await t.tap(find.text('2 s').hitTestable());
       await t.pumpAndSettle();
       await t.tap(find.text('3 s').hitTestable().last);
       await t.pumpAndSettle();
@@ -355,7 +395,7 @@ void main() {
       await t.pumpAndSettle();
       for (final label in [
         'Automatisch overslaan',
-        'Nu overslaan',
+        'Skipknop gebruiken',
         'Diagnosemodus',
         'Logboek',
         'Afspeelopties',

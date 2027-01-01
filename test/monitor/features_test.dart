@@ -85,14 +85,18 @@ void main() {
     ]);
     expect(player.takeCorrection(), isNull);
     now += const Duration(seconds: 18);
-    expect(player.checkAfterReload, isTrue);
+    expect(player.recovering, isTrue);
     player.apply([content(position: 3)]);
+    expect(player.takeCorrection(), isNull);
+    now += const Duration(seconds: 2);
+    player.apply([content(position: 5)]);
     final command = player.takeCorrection()!;
     expect(command.action, Action.correct);
     expect(command.body(2), {
       'count': '1',
-      'req2__sc': 'seekTo',
-      'req2_newTime': '94.0',
+      'ofs': '2',
+      'req0__sc': 'seekTo',
+      'req0_newTime': '94.0',
     });
     player.apply([content(position: 2)]);
     expect(player.takeCorrection(), isNull);
@@ -102,9 +106,10 @@ void main() {
     reload();
     player.apply([content(position: 0), active]);
     now += const Duration(seconds: 4);
-    expect(player.takeReload(1, limit: 2)!.fields['_currentTime'], '94');
-    player.apply([content(position: 0)]);
+    expect(player.takeReload(1), isNull);
+    player.apply([end, content(position: 0)]);
     expect(player.takeCorrection(), isNull);
+    now += const Duration(seconds: 1);
     player.apply([content(position: 1)]);
     expect(player.takeCorrection()!.fields['_newTime'], '94.0');
   });
@@ -113,7 +118,7 @@ void main() {
     'a segment at zero cannot consume recovery before video confirmation',
     (t) async {
       session = Session([content(position: 94), active]);
-      monitor.start(const Settings(reload: true, sponsorBlock: true));
+      monitor.start(const Settings(reload: true, delay: 1, sponsorBlock: true));
       await t.pump();
       segments.single.answer.complete([
         (start: 0.0, end: 9.0, category: SegmentCategory.sponsor),
@@ -135,6 +140,10 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       session.events.add([content(position: 1)]);
       await t.pump();
+      expect(session.controls.single.action, Action.reload);
+      now += const Duration(seconds: 1);
+      session.events.add([content(position: 2)]);
+      await t.pump(const Duration(seconds: 1));
       expect(session.commands.last.action, Action.correct);
       expect(session.commands.last.fields['_newTime'], '94.0');
       expect(monitor.state.seeks, 0);
@@ -146,7 +155,7 @@ void main() {
     () {
       player.apply([content(position: 94), content(position: 0), active]);
       now += const Duration(seconds: 2);
-      expect(player.takeReload(1), isNull);
+      expect(player.takeReload(1)!.fields['_currentTime'], '94');
     },
   );
   test('cancel recovery on new video, manual control, pause, changed length, expiry and legitimate seek', () {
@@ -261,16 +270,17 @@ void main() {
       expect(session.commands, isEmpty);
       now += const Duration(seconds: 2);
       await t.pump(now);
-      expect(session.commands.single.body(3), {
+      expect(session.controls.single.body(3), {
         'count': '1',
-        'req3__sc': 'addVideo',
-        'req3_videoId': other,
+        'ofs': '3',
+        'req0__sc': 'addVideo',
+        'req0_videoId': other,
       });
       expect(monitor.state.sent, 0);
       session.events.add(events);
       now += const Duration(seconds: 3);
       await t.pump(const Duration(seconds: 3));
-      expect(session.commands, hasLength(1));
+      expect(session.controls, hasLength(1));
       monitor.stop();
     },
   );
@@ -325,7 +335,7 @@ void main() {
         await t.pump(const Duration(seconds: 3));
         monitor.configure(autoplay);
         await t.pump();
-        expect(session.commands, isEmpty);
+        expect(session.controls, isEmpty);
         monitor.stop();
       }
     },
@@ -384,7 +394,7 @@ void main() {
   testWidgets('leaving SponsorBlock only cannot revive a previous recovery', (
     t,
   ) async {
-    const regular = Settings(reload: true);
+    const regular = Settings(reload: true, delay: 1);
     session = Session([content(position: 94), active]);
     monitor.start(regular);
     await t.pump();
@@ -395,7 +405,16 @@ void main() {
     monitor.configure(regular);
     session.events.add([end, content(position: 0), content(position: 1)]);
     await t.pump();
-    expect(session.commands, hasLength(1));
+    // The isolated low reading requires a fresh status, never an old seek.
+    expect(session.commands.map((command) => command.action), [
+      Action.reload,
+      Action.refresh,
+    ]);
+    now += const Duration(seconds: 2);
+    await t.pump(const Duration(seconds: 2));
+    session.events.add([content(position: 3)]);
+    await t.pump();
+    expect(session.controls.single.action, Action.reload);
     monitor.stop();
   });
 
@@ -406,7 +425,11 @@ void main() {
     now += const Duration(seconds: 1);
     player.apply([content(position: 0)]);
     expect(player.takeCorrection(), isNull);
+    now += const Duration(seconds: 1);
     player.apply([content(position: 1)]);
+    expect(player.takeCorrection(), isNull);
+    now += const Duration(seconds: 1);
+    player.apply([content(position: 2)]);
     expect(player.takeCorrection()!.fields['_newTime'], '94.0');
   });
   test(
@@ -423,6 +446,15 @@ void main() {
           VideoUpdate({
             'state': 1,
             'currentTime': 1,
+            'duration': 120,
+          }, identified: false),
+        ]);
+        expect(player.takeCorrection(), isNull);
+        now += const Duration(seconds: 1);
+        player.apply([
+          VideoUpdate({
+            'state': 1,
+            'currentTime': 2,
             'duration': 120,
           }, identified: false),
         ]);

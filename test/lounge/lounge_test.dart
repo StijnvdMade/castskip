@@ -161,11 +161,11 @@ void main() {
         'CVER': '1',
       });
       expect(calls[3].headers['X-YouTube-LoungeId-Token'], 'test/+&');
-      expect(calls[3].body, 'count=1&req0__sc=skipAd');
+      expect(calls[3].body, 'count=1&ofs=0&req0__sc=skipAd');
       expect(calls[4].uri.queryParameters['AID'], '6');
       expect(calls[4].uri.queryParameters['RID'], 'rpc');
       expect(calls[5].uri.queryParameters['RID'], '2');
-      expect(calls[5].body, 'count=1&req1__sc=skipAd');
+      expect(calls[5].body, 'count=1&ofs=1&req0__sc=skipAd');
       session.close();
       expect(http.closed, isTrue);
       await expectLater(
@@ -174,6 +174,28 @@ void main() {
       );
     }
   });
+  test(
+    'timeout consumes RID and ofs while the next form still starts with req0',
+    () async {
+      final http = FakeHttp();
+      final pending = Completer<String>();
+      http.responses.addAll([pending.future, 'ok']);
+      final lounge = Lounge('client', transport: http);
+      await lounge.bind('screen');
+      final first = lounge.send(const LoungeCommand.refresh());
+      pending.completeError(TimeoutException('test transport'));
+      await expectLater(first, throwsA(isA<TimeoutException>()));
+      await lounge.send(LoungeCommand.seek(106));
+      expect(http.calls[2].uri.queryParameters['RID'], '1');
+      expect(http.calls[2].body, 'count=1&ofs=0&req0__sc=getNowPlaying');
+      expect(http.calls[3].uri.queryParameters['RID'], '2');
+      expect(
+        http.calls[3].body,
+        'count=1&ofs=1&req0__sc=seekTo&req0_newTime=106.0',
+      );
+      lounge.close();
+    },
+  );
   test('reject incomplete bind and changed session in poll', () async {
     final http = FakeHttp()..responses.removeLast();
     http.responses.add('[[0,["c","only"]]]');

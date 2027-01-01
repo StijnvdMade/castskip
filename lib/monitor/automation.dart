@@ -18,7 +18,8 @@ class Automation {
     required this.log,
     required this.busy,
     required this.reloadAllowed,
-  }) : playback = Playback(now);
+  }) : _started = now(),
+       playback = Playback(now);
 
   final Duration Function() now;
   final SegmentSource Function() source;
@@ -34,13 +35,17 @@ class Automation {
   Settings _settings = const Settings();
   Timer? _timer;
   Duration? _lastRefresh;
+  String? _lastReason;
+  int? _reasonRevision;
+  final Duration _started;
   SegmentSource? _pending;
   String? _requested;
   List<Segment> _segments = const [];
   bool _closed = false;
   bool visible = false;
   bool get _enabled =>
-      !_settings.diagnosis && (visible || _settings.needsPlayback);
+      !_settings.diagnosis &&
+      (_settings.fullControls || _settings.segmentsEnabled);
 
   void sync(Settings settings) {
     if (_closed) return;
@@ -69,7 +74,10 @@ class Automation {
         unawaited(_lookup(video!, playback.duration!, settings.categories));
       }
     }
-    if (!settings.reloadEnabled) playback.cancelCorrection();
+    if (!settings.fullControls ||
+        (!settings.reload && !playback.manualRecovery)) {
+      playback.cancelCorrection();
+    }
     if (!_enabled) return;
     _check();
   }
@@ -127,40 +135,40 @@ class Automation {
     );
     if (busy()) return;
     if (ad) {
-      if (_settings.reloadEnabled && reloadAllowed()) {
-        final command = playback.takeReload(
-          _settings.delay,
-          limit: _settings.attempts,
-        );
-        if (command != null) {
-          log(
-            'Herladen · poging ${playback.attempts} van ${_settings.attempts} '
-            '· doel ${command.fields['_currentTime']} s.',
-          );
-          send(command);
-          return;
+      if (_settings.reloadEnabled && !playback.reloadAttempted) {
+        final reason =
+            playback.reloadIssue(manual: false) ??
+            (reloadAllowed() ? null : 'Herlaadlimiet bereikt.');
+        if (reason != null) {
+          if (_reasonRevision != playback.revision || _lastReason != reason) {
+            _reasonRevision = playback.revision;
+            _lastReason = reason;
+            log('Geen herlading · $reason');
+          }
+        } else {
+          final command = playback.takeReload(_settings.delay);
+          if (command != null) {
+            log('Herladen · doel ${command.fields['_currentTime']} s.');
+            send(command);
+            return;
+          }
         }
       }
-      if (_settings.reloadEnabled && playback.checkAfterReload) {
-        _refresh(const Duration(seconds: 3));
-      }
+      _refresh();
       return;
     }
-    if (_settings.reloadEnabled) {
-      if (playback.checkAfterReload) {
-        _refresh(const Duration(seconds: 3));
-        return;
-      }
-      final before = playback.position;
+    if (playback.recovering) {
+      final before = playback.measuredCorrectionTime;
       final correction = playback.takeCorrection();
       if (correction != null) {
         log(
-          'Hervatcorrectie · van ${before?.floor()} s '
-          'naar ${correction.fields['_newTime']} s.',
+          'Hervatcorrectie · van ${before!.floor()} s naar ${correction.fields['_newTime']} s.',
         );
         send(correction);
         return;
       }
+      _refresh();
+      return;
     }
     if (_settings.segmentsEnabled) {
       final match = playback.takeSegment(_segments);
@@ -177,19 +185,20 @@ class Automation {
         return;
       }
     }
-    final interval = Duration(
-      seconds: _settings.reloadEnabled
-          ? 5
-          : visible && _settings.fullControls
-          ? 8
-          : 15,
-    );
-    if (playback.needsSample(interval)) _refresh(interval);
+    _refresh();
   }
 
-  void _refresh(Duration interval) {
-    if (_lastRefresh == null || now() - _lastRefresh! >= interval) {
-      _lastRefresh = now();
+  void _refresh() {
+    final current = now();
+    final interval = Duration(seconds: _settings.sponsorOnly ? 10 : 2);
+    final needsInitial =
+        _lastRefresh == null &&
+        (visible || _settings.needsPlayback) &&
+        !playback.inBreak &&
+        playback.position == null &&
+        !playback.recovering;
+    if (needsInitial || current - (_lastRefresh ?? _started) >= interval) {
+      _lastRefresh = current;
       send(const LoungeCommand.refresh());
     }
   }

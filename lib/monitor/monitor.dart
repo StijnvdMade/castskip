@@ -8,6 +8,7 @@ import '../lounge/command.dart';
 import '../lounge/title.dart';
 import '../sponsor/sponsor_block.dart';
 import 'automation.dart';
+import 'command_queue.dart';
 import 'failure.dart';
 import 'model.dart';
 import 'skip_gate.dart';
@@ -38,10 +39,14 @@ class Monitor {
   final TitleSource Function() titleFactory;
   final void Function()? onReload;
   final _deadlines = <Duration>[];
+  // A transport failure may happen after YouTube has applied setPlaylist.
+  // Wait for content to return before rearming on the replacement binding.
+  bool _awaitingContent = false;
   bool get _reloadAllowed {
     final current = _gate.now();
     _deadlines.removeWhere((deadline) => deadline <= current);
-    return _deadlines.length < _settings.attempts &&
+    return !_awaitingContent &&
+        _deadlines.length < _settings.attempts &&
         !_deadlines.any(
           (deadline) => deadline - current > const Duration(seconds: 57),
         );
@@ -64,7 +69,19 @@ class Monitor {
     if (value) _publish(state.phase, state.detail);
   }
 
-  Future<bool> media(Map request) async {
+  Future<bool> media(Map request) {
+    final generation = _generation;
+    final at = _gate.now();
+    return _commands.submit(() async {
+      if (_generation != generation ||
+          _gate.now() - at > const Duration(seconds: 5)) {
+        return false;
+      }
+      return _mediaCommand(request);
+    });
+  }
+
+  Future<bool> _mediaCommand(Map request) async {
     final current = _media;
     final key = MediaKey.values
         .where((k) => k.name == request['key'])
@@ -88,13 +105,20 @@ class Monitor {
           value <= 1 &&
           _cast!.setVolume(level: value);
     }
-    if (current.ad ||
-        !current.hasVideo ||
-        _sending ||
-        _refreshing ||
-        _gate.current != null) {
-      return false;
+    if (!current.hasVideo || _gate.current != null) return false;
+    if (key == MediaKey.reload) {
+      final player = _automation!.playback;
+      final issue = player.reloadIssue(manual: true);
+      if (issue != null || !_reloadAllowed) {
+        _show(Phase.monitoring, issue ?? 'Herlaadlimiet bereikt. Wacht even.');
+        return false;
+      }
+      final command = player.takeReload(0, manual: true);
+      if (command == null) return false;
+      _record('Handmatig herladen · doel ${command.fields['_currentTime']} s.');
+      return _send(command);
     }
+    if (current.ad) return false;
     final LoungeCommand command;
     if (key == MediaKey.seek) {
       if (!current.canSeek ||
@@ -111,14 +135,14 @@ class Monitor {
       }
       command = LoungeCommand.transport(key);
     }
-    _automation!.playback.manualChange();
-    await _send(command);
-    return true;
+    _automation!.playback.manualChange(
+      seekTo: key == MediaKey.seek ? value : null,
+    );
+    return _send(command);
   }
 
   Automation? _automation;
-  bool _refreshing = false;
-  int? _waitingSkip;
+  CommandQueue _commands = CommandQueue();
   int _reloads = 0, _seeks = 0;
   final void Function(Snapshot) emit;
   final CastLink Function() castFactory;
@@ -147,6 +171,7 @@ class Monitor {
       return;
     }
     _cancel();
+    if (_settings.ip != settings.ip) _awaitingContent = false;
     _settings = settings;
     _failures = _sent = _seeks = _reloads = 0;
     _gate.reset();
@@ -163,7 +188,7 @@ class Monitor {
         settings.diagnosis != _settings.diagnosis ||
         settings.automatic != _settings.automatic;
     _settings = settings;
-    if (!settings.fullControls) _waitingSkip = null;
+    if (!settings.fullControls) _commands.cancelPending();
     if (changed && _automation != null) {
       _clearOffer();
       _show(Phase.monitoring, _monitorMessage);
@@ -222,7 +247,7 @@ class Monitor {
         source: segmentFactory,
         titleSource: titleFactory,
         publish: () => _publish(state.phase, state.detail),
-        send: (command) => unawaited(_send(command)),
+        send: (command) => unawaited(_commands.submit(() => _send(command))),
         log: (line) {
           _record(line);
           if (_settings.sponsorOnly &&
@@ -233,7 +258,7 @@ class Monitor {
             _publish(state.phase, state.detail);
           }
         },
-        busy: () => _sending || _refreshing || _gate.current != null,
+        busy: () => _commands.busy || _gate.current != null,
         reloadAllowed: () => _reloadAllowed,
       )..visible = _visible;
       _show(Phase.monitoring, _monitorMessage);
@@ -265,10 +290,15 @@ class Monitor {
       batch,
       autoplay: _settings.autoplayEnabled,
     );
-    if (_settings.reloadEnabled &&
-        !wasInBreak &&
-        automation.playback.missingReloadPosition) {
-      _record('Geen herlading · geen betrouwbare videopositie.');
+    if (!automation.playback.inBreak &&
+        automation.playback.position != null &&
+        batch.any(
+          (v) => v is VideoUpdate && v.state == 1 && v.seconds != null,
+        )) {
+      _awaitingContent = false;
+    }
+    if (!wasInBreak && automation.playback.inBreak && _settings.fullControls) {
+      _record('Reclame gedetecteerd.');
     }
     if (!_settings.sponsorOnly) _offers(updates);
     if ((_settings.sponsorOnly || updates.isEmpty) && batch.isNotEmpty) {
@@ -286,10 +316,6 @@ class Monitor {
       for (final update in updates) {
         _record('Diagnose · ${update.description}');
       }
-    }
-    if (_sending) {
-      _clearOffer();
-      return;
     }
     final offer = _gate.current;
     if (offer == null) {
@@ -315,32 +341,31 @@ class Monitor {
   }
 
   Future<void> skip(int offer) async {
-    if (_lounge == null ||
-        !_settings.fullControls ||
-        _sending ||
-        offer != _gate.current) {
+    final generation = _generation;
+    if (_lounge == null || offer != _gate.current || !_settings.fullControls) {
       return;
     }
-    if (_refreshing) {
-      _waitingSkip = offer;
-      return;
-    }
-    if (_gate.take(offer)) await _send(const LoungeCommand.skip());
+    await _commands.submit(() async {
+      if (generation != _generation ||
+          !_settings.fullControls ||
+          !_gate.take(offer)) {
+        return false;
+      }
+      return _send(const LoungeCommand.skip());
+    });
   }
 
-  Future<void> _send(LoungeCommand command) async {
+  Future<bool> _send(LoungeCommand command) async {
     final lounge = _lounge;
-    if (lounge == null || _settings.diagnosis || _sending || _refreshing) {
-      return;
-    }
+    if (lounge == null || _settings.diagnosis) return false;
     final generation = _generation;
     final kind = command.action;
     if (_settings.sponsorOnly &&
         kind != Action.seek &&
         kind != Action.refresh) {
-      return;
+      return false;
     }
-    if (kind == Action.append && !_settings.autoplayEnabled) return;
+    if (kind == Action.append && !_settings.autoplayEnabled) return false;
     final label = switch (kind) {
       Action.append => 'Autoplay-verzoek',
       Action.reload => 'Herlaadverzoek',
@@ -350,9 +375,7 @@ class Monitor {
       Action.correct => 'Hervatcorrectie',
       Action.remote => 'Mediabediening',
     };
-    if (kind == Action.refresh) {
-      _refreshing = true;
-    } else {
+    if (kind != Action.refresh) {
       _clearOffer();
       _sending = true;
       if (kind == Action.reload) {
@@ -363,29 +386,35 @@ class Monitor {
     }
     try {
       await lounge.send(command);
-      if (generation != _generation) return;
-      if (kind == Action.refresh) {
-        _refreshing = false;
-        final offer = _waitingSkip;
-        _waitingSkip = null;
-        if (offer != null) await skip(offer);
-        return;
-      }
+      if (generation != _generation) return false;
+      if (kind == Action.refresh) return true;
       _sending = false;
       if (kind == Action.skip || kind == Action.reload || kind == Action.seek) {
         _sent++;
       }
       if (kind == Action.reload) _reloads++;
       if (kind == Action.seek) _seeks++;
-      _show(Phase.sent, '$label verzonden (HTTP 2xx). Controleer de tv.');
+      if (_gate.current == null) {
+        _show(Phase.sent, '$label verzonden (HTTP 2xx). Controleer de tv.');
+      } else {
+        _publish(state.phase, state.detail);
+      }
+      return true;
     } catch (error) {
+      if (generation == _generation &&
+          error is TimeoutException &&
+          kind != Action.refresh) {
+        _record('$label · time-out, uitkomst onbekend. Geen herhaling.');
+      }
       _failed(generation, error);
+      return false;
     }
   }
 
   void _failed(int generation, Object error) {
     if (generation != _generation) return;
     final stage = state.phase.label;
+    if (_automation?.playback.recovering == true) _awaitingContent = true;
     _cancel();
     if (error is SessionChanged) _gate.reset();
     final reason = '$stage · ${safeReason(error)}';
@@ -445,8 +474,8 @@ class Monitor {
     _volume = null;
     _automation?.close();
     _automation = null;
-    _refreshing = false;
-    _waitingSkip = null;
+    _commands.cancelPending();
+    _commands = CommandQueue();
     _sending = false;
     _clearOffer();
     _retry?.cancel();

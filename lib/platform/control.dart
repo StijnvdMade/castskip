@@ -220,7 +220,9 @@ class Control extends ChangeNotifier {
             })
             .timeout(const Duration(seconds: 12));
         if (accepted != true) {
-          error = 'De afspeelstatus is gewijzigd of de ontvanger is bezet. Probeer het opnieuw.';
+          error = key == MediaKey.reload
+              ? 'Herladen niet uitgevoerd of niet bevestigd. Controleer het logboek en de tv.'
+              : 'De afspeelstatus is gewijzigd of de ontvanger is bezet. Probeer het opnieuw.';
         }
       });
 

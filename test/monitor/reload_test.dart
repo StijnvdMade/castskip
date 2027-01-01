@@ -21,10 +21,10 @@ void main() {
 
   LoungeCommand? afterDelay() {
     now += const Duration(seconds: 1);
-    return player.takeReload(1, limit: 3);
+    return player.takeReload(1);
   }
 
-  test('the original setPlaylist form sends elapsed content time even after a refresh', () async {
+  test('the offset-based setPlaylist form sends elapsed content time even after a refresh', () async {
     final http = FakeHttp();
     http.responses.addAll([
       'ok',
@@ -41,12 +41,13 @@ void main() {
     await lounge.send(afterDelay()!);
     expect(Uri.splitQueryString(http.calls.last.body), {
       'count': '1',
-      'req1__sc': 'setPlaylist',
-      'req1_currentTime': '86',
-      'req1_videoId': id,
-      'req1_listId': 'PL_x',
-      'req1_currentIndex': '4',
-      'req1_audioOnly': 'false',
+      'ofs': '1',
+      'req0__sc': 'setPlaylist',
+      'req0_currentTime': '86',
+      'req0_videoId': id,
+      'req0_listId': 'PL_x',
+      'req0_currentIndex': '4',
+      'req0_audioOnly': 'false',
     });
     lounge.close();
   });
@@ -60,7 +61,7 @@ void main() {
         content(position: 0),
         active,
       ]);
-      expect(afterDelay(), isNull);
+      expect(afterDelay()!.fields['_currentTime'], '94');
     },
   );
 
@@ -73,7 +74,11 @@ void main() {
         content(position: 0, state: state),
         active,
       ]);
-      expect(afterDelay(), isNull, reason: 'state $state');
+      expect(
+        afterDelay()!.fields['_currentTime'],
+        '94',
+        reason: 'state $state',
+      );
     }
   });
 
@@ -85,9 +90,7 @@ void main() {
     ]);
     now += const Duration(seconds: 6);
     player.apply([active]);
-    expect(afterDelay(), isNull);
-    player.apply([end, content(position: 67), active]);
-    expect(afterDelay()!.fields['_currentTime'], '67');
+    expect(afterDelay()!.fields['_currentTime'], '71');
   });
 
   test('an actual new video can still start with an identified pre-roll', () {
@@ -115,12 +118,7 @@ void main() {
   testWidgets(
     'one message explains a refused reset without logging identifiers',
     (t) async {
-      final session = Session([
-        content(position: 94),
-        content(position: 0),
-        content(position: 0),
-        active,
-      ]);
+      final session = Session([content(position: 0), active]);
       final monitor = Monitor(
         (_) {},
         now: () => now,
@@ -132,7 +130,7 @@ void main() {
       session.events.add([active]);
       now += const Duration(seconds: 2);
       await t.pump(now);
-      expect(session.commands, isEmpty);
+      expect(session.controls, isEmpty);
       expect(
         monitor.state.log.where((s) => s.contains('Geen herlading')),
         hasLength(1),
@@ -150,22 +148,25 @@ void main() {
       now += const Duration(seconds: 1);
       player.apply([active]);
       now += const Duration(seconds: 3);
-      expect(player.checkAfterReload, isFalse);
+      expect(player.takeCorrection(), isNull);
       now += const Duration(seconds: 3);
-      expect(player.checkAfterReload, isTrue);
+      expect(player.recovering, isTrue);
       player.apply([content(position: 3)]);
+      expect(player.takeCorrection(), isNull);
+      now += const Duration(seconds: 2);
+      player.apply([content(position: 5)]);
       expect(player.takeCorrection()?.fields['_newTime'], '94.0');
     },
   );
 
-  test('a zero and another ad cannot shorten the retry delay', () {
+  test('a zero and another ad cannot cause a second automatic attempt', () {
     player.apply([content(position: 94), active]);
     expect(afterDelay()!.fields['_currentTime'], '94');
     now += const Duration(milliseconds: 100);
     player.apply([end, content(position: 0), active]);
     expect(afterDelay(), isNull);
     now += const Duration(seconds: 2);
-    expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '94');
+    expect(player.takeReload(1), isNull);
   });
 
   test(
@@ -176,7 +177,7 @@ void main() {
       player.apply([end, content(position: 0)]);
       now += const Duration(seconds: 4);
       expect(player.takeCorrection(), isNull);
-      expect(player.checkAfterReload, isTrue);
+      expect(player.recovering, isTrue);
       player.apply([content(position: 95)]);
       expect(player.takeCorrection(), isNull);
       expect(player.recovering, isFalse);
@@ -192,6 +193,9 @@ void main() {
     now += const Duration(seconds: 4);
     expect(afterDelay(), isNull);
     player.apply([end, content(position: 2)]);
+    expect(player.takeCorrection(), isNull);
+    now += const Duration(seconds: 1);
+    player.apply([content(position: 3)]);
     expect(player.takeCorrection()?.fields['_newTime'], '94.0');
   });
 
@@ -223,13 +227,17 @@ void main() {
       await advance();
       session.events.add([content(position: 1)]);
       await t.pump();
+      expect(session.controls, hasLength(1));
+      await advance();
+      session.events.add([content(position: 2)]);
+      await t.pump();
       final corrections = session.commands.where(
         (c) => c.action == Action.correct,
       );
       expect(corrections.single.fields['_newTime'], '94.0');
       expect(monitor.state.sent, 1);
       expect(monitor.state.log.join(), contains('doel 94 s'));
-      expect(monitor.state.log.join(), contains('Hervatcorrectie · van 1 s'));
+      expect(monitor.state.log.join(), contains('Hervatcorrectie · van 2 s'));
       expect(monitor.state.log.join(), isNot(contains(id)));
       monitor.stop();
     },

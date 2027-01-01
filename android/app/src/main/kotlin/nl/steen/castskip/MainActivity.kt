@@ -31,7 +31,7 @@ internal object MonitorBridge {
             "automatic" to prefs.getBoolean("automatic", false),
             "diagnosis" to prefs.getBoolean("diagnosis", false),
             "reload" to prefs.getBoolean("reload", false),
-            "delay" to prefs.getInt("delay", 1),
+            "delay" to prefs.getInt("delay", 2),
             "attempts" to prefs.getInt("attempts", 1),
             "sponsorOnly" to prefs.getBoolean("sponsorOnly", false),
             "autoplay" to prefs.getBoolean("autoplay", false),
@@ -111,7 +111,7 @@ class MainActivity : FlutterActivity() {
                             .putBoolean("automatic", call.argument<Boolean>("automatic") == true)
                             .putBoolean("diagnosis", call.argument<Boolean>("diagnosis") == true)
                             .putBoolean("reload", call.argument<Boolean>("reload") == true)
-                            .putInt("delay", call.argument<Int>("delay") ?: 1)
+                            .putInt("delay", call.argument<Int>("delay") ?: 2)
                             .putInt("attempts", call.argument<Int>("attempts") ?: 1)
                             .putBoolean("sponsorOnly", call.argument<Boolean>("sponsorOnly") == true)
                             .putBoolean("autoplay", call.argument<Boolean>("autoplay") == true)

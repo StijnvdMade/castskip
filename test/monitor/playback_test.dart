@@ -14,7 +14,7 @@ import 'monitor_test.dart' show CastStub;
 
 const id = 'abcDEF123_-';
 const other = 'xyZ456-t_10';
-const standard = Settings(reload: true);
+const standard = Settings(reload: true, delay: 1);
 const sponsor = Settings(sponsorBlock: true);
 const segment = (start: 10.0, end: 22.25, category: SegmentCategory.sponsor);
 final active = AdUpdate.read({'adState': '1', 'currentTime': 1});
@@ -39,6 +39,8 @@ class Session implements LoungeLink {
   Session(this.initial);
   final List<PlaybackUpdate> initial;
   final commands = <LoungeCommand>[];
+  Iterable<LoungeCommand> get controls =>
+      commands.where((c) => c.action != Action.refresh);
   final events = StreamController<List<PlaybackUpdate>>();
   late final stream = StreamIterator(events.stream);
   @override
@@ -115,7 +117,7 @@ void main() {
       'sponsorBlock': true,
     });
     expect(next.categories, {SegmentCategory.musicOfftopic});
-    expect(next.delay, 1);
+    expect(next.delay, 2);
     expect(Settings.from(next.toMap()).toMap(), next.toMap());
   });
   test('real event shape freezes content time, remembers list and counts delay once', () {
@@ -141,18 +143,19 @@ void main() {
     final command = player.takeReload(1)!;
     expect(command.body(5), {
       'count': '1',
-      'req5__sc': 'setPlaylist',
-      'req5_videoId': id,
-      'req5_currentTime': '21',
-      'req5_listId': 'PL_x',
-      'req5_currentIndex': '4',
-      'req5_audioOnly': 'false',
+      'ofs': '5',
+      'req0__sc': 'setPlaylist',
+      'req0_videoId': id,
+      'req0_currentTime': '21',
+      'req0_listId': 'PL_x',
+      'req0_currentIndex': '4',
+      'req0_audioOnly': 'false',
     });
     player.apply([active]);
     expect(player.takeReload(1), isNull);
     expect(
       LoungeCommand.reload(id, 8, null, null).body(1),
-      isNot(contains('req1_listId')),
+      isNot(contains('req0_listId')),
     );
   });
   test(
@@ -198,7 +201,7 @@ void main() {
     now = const Duration(seconds: 30);
     expect(player.takeReload(30)!.fields['_currentTime'], '12');
   });
-  test('unidentified duration change revokes old video and both actions', () {
+  test('unidentified duration change cannot replace the content clock', () {
     player.apply([
       content(),
       VideoUpdate({
@@ -207,7 +210,8 @@ void main() {
         'currentTime': '14',
       }, identified: false),
     ]);
-    expect(player.video, isNull);
+    expect(player.video, id);
+    expect(player.position, isNull);
     expect(player.takeSegment([segment]), isNull);
     player.apply([active]);
     now += const Duration(seconds: 2);
@@ -225,7 +229,6 @@ void main() {
     now += const Duration(seconds: 2);
     expect(player.position, 20);
     now += const Duration(seconds: 24);
-    expect(player.needsRefresh, isTrue);
     expect(player.position, isNull);
     player.apply([active]);
     now += const Duration(seconds: 1);
@@ -246,11 +249,11 @@ void main() {
       await t.pump();
       now += const Duration(seconds: 2);
       await t.pump(now);
-      expect(session.commands, isEmpty);
+      expect(session.controls, isEmpty);
       service.stop();
       now += const Duration(seconds: 23);
       await t.pump(const Duration(seconds: 23));
-      expect(session.commands, isEmpty);
+      expect(session.controls, isEmpty);
     },
   );
   test('SponsorBlock uses only hash prefix and matches segment, video, category and duration', () {
@@ -324,24 +327,24 @@ void main() {
     await t.pump();
     now = const Duration(seconds: 2);
     await t.pump(now);
-    expect(session.commands, isEmpty);
+    expect(session.controls, isEmpty);
     monitor.configure(standard);
     await t.pump();
-    expect(session.commands.single.action, Action.reload);
+    expect(session.controls.single.action, Action.reload);
     expect(monitor.state.reloads, 1);
     session.events.add([end, content(), active]);
     await t.pump();
     now += const Duration(seconds: 4);
     await t.pump(const Duration(seconds: 4));
-    expect(session.commands.length, 1);
+    expect(session.controls.length, 1);
     now += const Duration(seconds: 60);
     await t.pump(const Duration(seconds: 60));
-    expect(session.commands.length, 1);
+    expect(session.controls.length, 1);
     session.events.add([end, content(), active]);
     await t.pump();
     now += const Duration(seconds: 1);
     await t.pump(const Duration(seconds: 1));
-    expect(session.commands.length, 2);
+    expect(session.controls.length, 2);
     monitor.stop();
   });
   testWidgets('skipAd has priority and diagnosis never sends or fetches', (
@@ -356,7 +359,7 @@ void main() {
     await t.pump();
     now = const Duration(seconds: 5);
     await t.pump(now);
-    expect(session.commands.single.action, Action.skip);
+    expect(session.controls.single.action, Action.skip);
     monitor.stop();
     session = Session([content(), active]);
     monitor.start(
@@ -381,8 +384,9 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       expect(session.commands.first.body(1), {
         'count': '1',
-        'req1__sc': 'seekTo',
-        'req1_newTime': '22.25',
+        'ofs': '1',
+        'req0__sc': 'seekTo',
+        'req0_newTime': '22.25',
       });
       await t.pump(const Duration(seconds: 1));
       expect(session.commands.last.action, Action.refresh);
@@ -407,12 +411,12 @@ void main() {
     expect(sources.last.requested, other);
     sources.first.answer.complete([segment]);
     await t.pump(const Duration(seconds: 2));
-    expect(session.commands, isEmpty);
+    expect(session.controls, isEmpty);
     monitor.stop();
     expect(sources.last.closed, isTrue);
     sources.last.answer.complete([segment]);
     await t.pump(const Duration(seconds: 2));
-    expect(session.commands, isEmpty);
+    expect(session.controls, isEmpty);
   });
   testWidgets(
     'SponsorBlock failure stays local, disabling reload cancels timer',
@@ -429,7 +433,7 @@ void main() {
       monitor.configure(const Settings());
       now = const Duration(seconds: 5);
       await t.pump(now);
-      expect(session.commands, isEmpty);
+      expect(session.controls, isEmpty);
       expect(monitor.state.running, isTrue);
       monitor.stop();
     },
@@ -473,38 +477,27 @@ void main() {
     expect(player.takeReload(1), isNull);
   });
 
-  test(
-    'three attempts need new active signals, preserve time and stop at limit',
-    () {
-      player.apply([content(position: 65), active]);
-      now += const Duration(seconds: 1);
-      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
-      now += const Duration(seconds: 4);
-      expect(player.takeReload(1, limit: 3), isNull);
+  test('a positive ad signal cannot rearm the same break', () {
+    player.apply([content(position: 65), active]);
+    now += const Duration(seconds: 1);
+    expect(player.takeReload(1)!.fields['_currentTime'], '65');
+    for (final elapsed in [4, 10, 60]) {
+      now += Duration(seconds: elapsed);
       player.apply([active]);
-      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
-      now += const Duration(seconds: 1);
-      player.apply([active]);
-      expect(player.takeReload(1, limit: 3), isNull);
-      now += const Duration(seconds: 2);
-      expect(player.takeReload(1, limit: 3)!.fields['_currentTime'], '65');
-      now += const Duration(seconds: 4);
-      player.apply([active]);
-      expect(player.takeReload(1, limit: 3), isNull);
-      expect(player.attempts, 3);
-    },
-  );
+      expect(player.takeReload(1), isNull);
+    }
+  });
 
   test('a skip offer supersedes retries even after an earlier reload', () {
     player.apply([content(), active]);
     now += const Duration(seconds: 1);
-    expect(player.takeReload(1, limit: 3), isNotNull);
+    expect(player.takeReload(1), isNotNull);
     now += const Duration(seconds: 4);
     player.apply([
       AdUpdate.read({'isSkipEnabled': true}),
       active,
     ]);
-    expect(player.takeReload(1, limit: 3), isNull);
+    expect(player.takeReload(1), isNull);
   });
 
   testWidgets('reloads obey rolling minute quota across different breaks', (
@@ -532,9 +525,13 @@ void main() {
       await t.pump();
       now += const Duration(seconds: 1);
       await t.pump(now);
-      expect(session.commands.single.action, Action.reload);
+      expect(session.controls.single.action, Action.reload);
       session.events.add([end, content(position: 58)]);
       await t.pump();
+      expect(session.controls.single.action, Action.reload);
+      now += const Duration(seconds: 1);
+      session.events.add([content(position: 59)]);
+      await t.pump(const Duration(seconds: 1));
       expect(session.commands.last.action, Action.correct);
       expect(session.commands.last.fields['_newTime'], '65.0');
       expect(monitor.state.sent, 1);
@@ -635,26 +632,26 @@ void main() {
       expect(await send('volume', .4), isFalse);
       service.visible(true);
       await t.pump(const Duration(seconds: 10));
-      expect(session.commands, isEmpty);
+      expect(session.controls, isEmpty);
       service.stop();
     },
   );
 
-  testWidgets(
-    'visible manual controls request state and stop polling when hidden',
-    (t) async {
-      session = Session([]);
-      monitor.start(const Settings());
-      await t.pump();
-      expect(session.commands, isEmpty);
-      monitor.visible(true);
-      await t.pump();
-      expect(session.commands.single.action, Action.refresh);
-      monitor.visible(false);
-      now += const Duration(minutes: 1);
-      await t.pump(now);
-      expect(session.commands, hasLength(1));
-      monitor.stop();
-    },
-  );
+  testWidgets('monitor keeps tracking the video when the UI is hidden', (
+    t,
+  ) async {
+    session = Session([]);
+    monitor.start(const Settings());
+    await t.pump();
+    expect(session.controls, isEmpty);
+    monitor.visible(true);
+    await t.pump();
+    expect(session.commands.single.action, Action.refresh);
+    monitor.visible(false);
+    now += const Duration(minutes: 1);
+    await t.pump(now);
+    expect(session.commands, hasLength(2));
+    expect(session.commands.last.action, Action.refresh);
+    monitor.stop();
+  });
 }

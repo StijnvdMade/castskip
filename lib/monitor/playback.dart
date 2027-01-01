@@ -2,33 +2,53 @@ import '../lounge/command.dart';
 import '../lounge/events.dart';
 import '../sponsor/sponsor_block.dart';
 import 'autoplay.dart';
+import 'content_clock.dart';
 import 'model.dart';
 
-/// Content time is independent of every ad's own currentTime. Capture the
-/// projected content position once at the start of a break, then freeze it.
+/// Immutable for the entire ad break, including a manual reload.
+typedef _Target = ({
+  String id,
+  int seconds,
+  double duration,
+  String? list,
+  int? index,
+});
+
 class Playback {
-  Playback(this.now) : queue = Autoplay(now);
+  Playback(this.now) : queue = Autoplay(now), _clock = ContentClock(now);
   final Autoplay queue;
   final Duration Function() now;
-  static const freshness = Duration(seconds: 30);
+  ContentClock _clock;
   String? video, _listId, title;
-  // A receiver can repeat the loading clock across multiple Lounge polls.
-  // Track this per video, independently of the projected media-panel clock.
-  bool _pastStart = false, _resetSample = false;
-  int? _index;
-  double? duration, _seconds;
-  double _speed = 1;
-  bool _playing = false, _restricted = false, _uncertain = false;
-  Duration? _at, _began;
-  Duration _lastSample = Duration.zero;
-  int? _resume, _state;
-  int revision = 0, attempts = 0;
-  bool _blocked = false, _active = false;
-  Duration? _lastReload, _confirmedActive, _correctionUntil;
-  int? _correctTo;
-  double? _expectedDuration;
-  Duration? _identifiedAfterReload;
-  bool _confirmedContent = false;
+  int? _index, _state;
+  bool _restricted = false, _ambiguous = false;
+  final _attempted = <Segment>{};
+  int revision = 0;
+  Duration? _began, _emptyQueueAt;
+  bool _active = false,
+      _blocked = false,
+      _skippable = false,
+      _attemptedReload = false;
+  _Target? _resume, _restore;
+  static const _window = Duration(seconds: 35);
+  Duration? _sentAt, _identified, _confirmedAt;
+  final _evidence = PositionEvidence();
+  double? _confirmedTime;
+  bool _manualRestore = false, _unidentifiedChange = false;
+  bool? _hasNext;
+  ({double seconds, Duration at})? _seek;
+
+  bool get inBreak => _began != null;
+  bool get reloadAttempted => _attemptedReload;
+  bool get _playing => _state == 1 && !inBreak;
+  bool get canLookup =>
+      video != null && !_restricted && !_ambiguous && duration != null;
+  double? get duration => _clock.length;
+  double? get position =>
+      inBreak || _restricted || _ambiguous ? null : _clock.position;
+  bool get recovering => _restore != null && now() - _sentAt! <= _window;
+  bool get manualRecovery => recovering && _manualRestore;
+  double? get measuredCorrectionTime => _confirmedTime;
 
   MediaStatus status(int token, CastVolume? volume) => MediaStatus(
     revision: token,
@@ -38,289 +58,282 @@ class Playback {
     ad: inBreak,
     seconds: position,
     duration: canLookup ? duration : null,
-    speed: _speed,
+    speed: _clock.speed,
     volume: volume,
+    reloadIssue: reloadIssue(manual: true),
   );
 
-  void cancelCorrection() {
-    _confirmedContent = false;
-    _correctTo = null;
-    _expectedDuration = null;
-    _identifiedAfterReload = null;
-    _correctionUntil = null;
+  void _clearEvidence() {
+    _identified = _confirmedAt = null;
+    _confirmedTime = null;
+    _evidence.clear();
   }
 
-  void manualChange() {
+  void cancelCorrection() {
+    _restore = null;
+    _sentAt = null;
+    _manualRestore = false;
+    _clearEvidence();
+  }
+
+  void manualChange({double? seekTo}) {
+    _seek = seekTo == null ? null : (seconds: seekTo, at: now());
     queue.reset();
     cancelCorrection();
-    _at = null;
-    _seconds = null;
+    _clock.clear();
     _state = null;
-    _frozenAt = null;
-    _playing = false;
   }
 
-  final _attempted = <Segment>{};
-
-  bool get inBreak => _began != null;
-  bool get missingReloadPosition => inBreak && _resume == null && !_blocked;
-  bool get canLookup =>
-      video != null && !_restricted && duration != null && duration! > 0;
-  bool needsSample(Duration interval) =>
-      !inBreak && (_at == null || now() - _lastSample >= interval);
-  bool get needsRefresh => needsSample(const Duration(seconds: 15));
-  static const _recoveryWindow = Duration(seconds: 35);
-  bool get recovering => _correctionUntil != null && now() <= _correctionUntil!;
-
   LoungeCommand? takeAutoplay() {
-    if (inBreak || recovering || !_playing || !canLookup || position == null) {
+    if (recovering ||
+        !_playing ||
+        !canLookup ||
+        _clock.uncertain ||
+        position == null) {
       return null;
     }
     return queue.take();
   }
 
-  bool get checkAfterReload {
-    // After setPlaylist we need the main video's time, including on devices
-    // that send an anonymous onStateChange before the next nowPlaying.
-    if (_correctionUntil == null || _confirmedContent || _blocked) return false;
-    final left = _correctionUntil! - now();
-    // Avoid polling across a fresh ad signal. If the receiver never sends
-    // ad-end, a stale signal must not suppress all subsequent status checks.
-    final active = _confirmedActive;
-    return left > Duration.zero &&
-        left <= _recoveryWindow - const Duration(seconds: 2) &&
-        (active == null || now() - active > const Duration(seconds: 5));
-  }
-
-  double? get position {
-    if (_seconds == null ||
-        _at == null ||
+  _Target? get _target {
+    final time = _clock.position;
+    if (video == null ||
         _restricted ||
-        _uncertain ||
-        inBreak) {
+        duration == null ||
+        time == null ||
+        time >= duration! ||
+        time > 2147483647) {
       return null;
     }
-    final current = now();
-    if (current - _lastSample > freshness) return null;
-    final age = current - _at!;
-    final time =
-        _seconds! + (_playing ? age.inMilliseconds / 1000 * _speed : 0);
-    if (duration != null && time >= duration!) return null;
-    return time;
+    return (
+      id: video!,
+      seconds: time.floor(),
+      duration: duration!,
+      list: _listId,
+      index: _index,
+    );
   }
 
-  void _endBreak() {
+  void _endBreak({bool explicit = false}) {
     if (inBreak) {
-      _at = null;
-      _seconds = null;
-      _playing = false;
+      _clock.clear(afterAd: explicit && !recovering);
       _state = null;
       revision++;
     }
     _began = null;
     _resume = null;
-    _confirmedActive = null;
-    _active = false;
-    _blocked = false;
-    attempts = 0;
-    _lastReload = null;
+    _active = _blocked = _skippable = _attemptedReload = false;
   }
 
   void _ad(AdUpdate ad) {
     if (ad.phase == AdPhase.ended) {
-      _endBreak();
+      _endBreak(explicit: true);
       return;
     }
     if (ad.contentId != null && ad.contentId != video) {
       _blocked = true;
       cancelCorrection();
     }
-    // A skip-only update does not cancel an already observed break or
-    // authorize a retry. Unknown states cannot start a break by themselves.
-    if (ad.incomplete && inBreak) return;
-    _active = ad.phase == AdPhase.active;
-    if (!_active) {
-      if (position != null) {
-        _frozen = position;
-        _frozenAt = _lastSample;
+    if (ad.phase == AdPhase.active &&
+        ad.contentId != null &&
+        ad.contentId == video) {
+      _unidentifiedChange = false;
+    }
+    if (ad.incomplete && inBreak && !ad.skippable) return;
+    if (ad.skippable) _skippable = true;
+    if (ad.phase != AdPhase.active) {
+      if (!ad.incomplete) _active = false;
+      if (ad.phase == AdPhase.paused || !ad.incomplete) {
+        _clock.freeze();
+        _clearEvidence();
       }
-      _uncertain = true;
       return;
     }
+    _clearEvidence();
+    _clock.freeze();
     if (!inBreak) {
       queue.reset();
-      // A retry can follow a very brief restart at 0:00. Never replace the
-      // original target with this interim position.
-      _resume = recovering && _correctTo != null
-          ? _correctTo
-          : _anchor?.floor();
+      _resume = recovering ? _restore : _target;
+      _attemptedReload = recovering;
       _began = now();
       revision++;
     }
-    _confirmedActive = now();
-    // Supersede further reloads, but keep the target of an already sent
-    // setPlaylist until we know where the main video actually resumed.
+    _active = true;
     if (ad.enabled) _blocked = true;
   }
 
-  // A buffering/cued transition can precede the very first ad. Hold the
-  // content sample through this transition, never take time from an ad.
-  double? _frozen;
-  Duration? _frozenAt;
-  double? get _anchor {
-    if (video == null || _restricted || _resetSample) return null;
-    final value =
-        position ??
-        (_frozenAt != null && now() - _frozenAt! <= freshness ? _frozen : null);
-    if (value == null ||
-        value > 2147483647 ||
-        (duration != null && value >= duration!)) {
-      return null;
+  void _newVideo(String? id) {
+    _endBreak();
+    revision++;
+    queue.reset(videoChanged: true);
+    cancelCorrection();
+    _clock = ContentClock(now);
+    video = validVideoId(id) ? id : null;
+    title = _listId = null;
+    _index = _state = null;
+    _emptyQueueAt = null;
+    _seek = null;
+    _hasNext = null;
+    _restricted = _ambiguous = _unidentifiedChange = false;
+    _attempted.clear();
+  }
+
+  void _queueChanged() {
+    _hasNext = null;
+    revision++;
+    _emptyQueueAt = null;
+    queue.reset();
+    cancelCorrection();
+    if (inBreak) {
+      _blocked = true;
+      _resume = null;
     }
-    return value;
+  }
+
+  void _playlist(VideoUpdate v) {
+    if (v.listId != null) {
+      final list = RegExp(r'^[a-zA-Z0-9_-]{1,256}$').hasMatch(v.listId!)
+          ? v.listId
+          : null;
+      if (list != _listId) {
+        _queueChanged();
+        _index = null;
+        _listId = list;
+      }
+    }
+    if (v.index != null) {
+      final index = v.index! >= 0 ? v.index : null;
+      if (index != _index) {
+        if (_index != null || recovering || inBreak) _queueChanged();
+        _index = index;
+      }
+    }
   }
 
   void _video(VideoUpdate v) {
     if (!recovering) cancelCorrection();
-    // A receiver may tear down the old player before returning the same
-    // video. A stopped/empty transition is not evidence of a new video.
-    if (recovering &&
-        (v.id == null || v.id == '' || v.id == video) &&
-        (v.id == '' ||
-            v.state == 0 ||
-            v.state == -1 ||
-            (v.state != 2 && v.duration == 0))) {
-      _active = false;
-      _confirmedActive = null;
-      _confirmedContent = false;
-      _identifiedAfterReload = null;
-      _at = null;
-      _state = null;
-      _playing = false;
+    final same = v.id == null || v.id == video || v.id == '';
+    final stopped = v.state == 0 || v.state == -1 || v.id == '';
+    if (same &&
+        (inBreak || recovering) &&
+        (stopped || (v.duration == 0 && v.state != 2))) {
+      _clearEvidence();
       return;
     }
-    if (recovering && v.id == video) _identifiedAfterReload = now();
-    final transient = v.state == 3 || v.state == 5 || v.state == null;
-    if (inBreak && transient && (v.id == null || v.id == video)) {
-      // Interstitial metadata isn't proof content has resumed.
-      if (v.restricted) _blocked = true;
-      return;
-    }
-    _endBreak();
-    // onStateChange may arrive before the next nowPlaying. If the duration
-    // jumps without an ID, wait for an identified video before acting again.
-    final ambiguous =
-        v.id == null &&
-        duration != null &&
-        v.duration != null &&
-        (v.duration! - duration!).abs() > 2;
-    if (ambiguous || (v.id != null && v.id != video)) {
-      revision++;
-      queue.reset(videoChanged: true);
-      cancelCorrection();
-      title = null;
-      _pastStart = false;
-      _resetSample = false;
-      _frozenAt = null;
-      video = validVideoId(v.id) ? v.id : null;
-      _listId = null;
-      _index = null;
-      duration = null;
-      _at = null;
-      _seconds = null;
-      _playing = false;
-      _restricted = false;
-      _speed = 1;
-      _attempted.clear();
-    }
+    if (v.id != null && v.id != video) _newVideo(v.id);
     if (video == null) return;
-    final previous = position;
-    if (v.id == video && v.title != null) title = v.title;
-    if ((previous ?? 0) >= 3) _pastStart = true;
-    if ((v.state == 1 || v.state == 2) && v.seconds != null) {
-      if (v.seconds! >= 3) _pastStart = true;
-      // Only a new receiver sample can make the reload target reliable.
-      // A zero in a playing/paused status can also occur on a cold attach.
-      _resetSample = v.seconds! < 1 || (_pastStart && v.seconds! < 3);
-    }
-    _uncertain = false;
-    if (v.listId != null) {
-      if (v.listId != _listId) {
-        queue.reset();
-        _index = null;
-      }
-      _listId = RegExp(r'^[a-zA-Z0-9_-]{1,256}$').hasMatch(v.listId!)
-          ? v.listId
-          : null;
-    }
-    if (v.index != null && v.index! >= 0) {
-      if (_index != null && v.index != _index) queue.reset();
-      _index = v.index;
-    }
-    if (v.state == 0 || v.state == -1) queue.reset();
-    _restricted = _restricted || v.restricted;
-    if (v.duration != null) duration = v.duration;
-    if (transient) {
-      if (previous != null) {
-        _frozen = previous;
-        _frozenAt = _lastSample;
-      } else if (!_pastStart &&
-          _frozenAt == null &&
-          v.id == video &&
-          v.seconds != null &&
-          v.state == 5 &&
-          canLookup) {
-        // Only an explicitly cued video can establish a pre-roll at zero.
-        // Buffering by itself provides no trustworthy starting position.
-        _frozen = v.seconds;
-        _frozenAt = now();
-      }
-    } else {
-      _frozenAt = null;
-    }
-    if (v.state == 1 && v.seconds == null && previous != null) {
-      _frozen = previous;
-      _frozenAt = _lastSample;
-    }
-    _state = v.state;
-    _playing = v.state == 1;
-    if (v.speed != null) _speed = v.speed!.clamp(.25, 4);
-    _seconds = (v.state == 1 || v.state == 2) ? v.seconds : null;
-    _at = _seconds == null ? null : now();
-    if (_at != null) _lastSample = _at!;
-    if (v.state == 2 ||
-        v.restricted ||
-        (_expectedDuration != null &&
-            v.duration != null &&
-            (v.duration! - _expectedDuration!).abs() > 2)) {
+    if (v.restricted) {
+      _restricted = true;
+      if (inBreak) _blocked = true;
       cancelCorrection();
-    } else if (_correctTo != null) {
-      // nowPlaying (identity) and onStateChange (time) can arrive separately.
-      final paired =
-          _identifiedAfterReload != null &&
-          now() - _identifiedAfterReload! <= const Duration(seconds: 3) &&
-          v.duration != null &&
-          _expectedDuration != null;
-      // Even nowPlaying with the right ID can briefly say "playing at 0"
-      // while setPlaylist is still loading. Do not spend the one seek then.
-      _confirmedContent =
-          (v.id == video || paired) &&
-          _playing &&
-          (v.seconds ?? 0) > 0 &&
-          position != null;
-      if (_confirmedContent && !_matchesRewind(position!)) {
-        // The first echo of the old time can precede the actual restart.
-        final echo =
-            (_correctTo! - position!).abs() <= 2 &&
-            _correctionUntil! - now() >
-                _recoveryWindow - const Duration(seconds: 3);
-        if (echo) {
-          _confirmedContent = false;
-        } else {
-          cancelCorrection();
-        }
+    }
+    if (stopped) {
+      queue.reset();
+      _clock.clear();
+      _state = null;
+      return;
+    }
+    if (!_clock.matches(v.duration)) {
+      // A receiver may briefly report an ad's length on the content channel.
+      // It cannot redefine the timeline, or confirm a corrective seek.
+      _ambiguous = true;
+      if (v.id == null) _unidentifiedChange = true;
+      _clock.freeze();
+      _clearEvidence();
+      if (!inBreak && v.id == video) cancelCorrection();
+      return;
+    }
+    if (_ambiguous && (v.duration == null || v.id != video)) return;
+    _ambiguous = _unidentifiedChange = false;
+    if (v.duration != null && v.duration! > 0) _clock.length ??= v.duration;
+    _playlist(v);
+    if (recovering && v.id == video) _identified = now();
+    if (inBreak) {
+      // Never use a timer or an empty status as evidence of playback.
+      if ((v.state != 1 && v.state != 2) ||
+          v.seconds == null ||
+          v.duration == null ||
+          v.id == '') {
+        return;
+      }
+      if (_active &&
+          v.state == 1 &&
+          (v.seconds! < 1 || v.seconds == _clock.lastReported)) {
+        return;
+      }
+      if (v.state == 2) {
+        _active = false;
+        cancelCorrection();
+        return;
+      }
+      // A regular status can briefly show the ad clock. Without an explicit
+      // end, require progress before treating a rewind as resumed content.
+      // An active ad in between freezes the clock and clears this evidence.
+      final target = _resume;
+      if (!recovering &&
+          target != null &&
+          target.seconds - v.seconds! > 2 &&
+          !_clock.confirmsReturn(v.seconds!, v.duration!)) {
+        _active = false;
+        return;
+      }
+      _endBreak();
+    }
+    if (v.id == video && v.title != null) title = v.title;
+    _clock.rate(v.speed);
+    if (v.state != null) _state = v.state;
+    if (_state == 1 || _state == 2) {
+      final seek = _seek;
+      if (seek != null && now() - seek.at <= const Duration(seconds: 6)) {
+        // Ignore an in-flight reply to getNowPlaying from before a manual seek.
+        if (v.seconds == null || (v.seconds! - seek.seconds).abs() > 3) return;
+        _clock.observe(v.seconds, play: _state == 1, cued: true);
+      } else {
+        _clock.observe(v.seconds, play: _state == 1);
+      }
+      _seek = null;
+    } else {
+      _clock.freeze();
+      if (v.state == 5 &&
+          v.id == video &&
+          _clock.position == null &&
+          canLookup) {
+        _clock.observe(v.seconds, play: false, cued: true);
       }
     }
+    if (_state == 2) {
+      cancelCorrection();
+    } else if (recovering) {
+      _observeRecovery(v);
+    }
+  }
+
+  void _observeRecovery(VideoUpdate v) {
+    final target = _restore!;
+    final seconds = v.seconds;
+    if (v.state != 1 ||
+        seconds == null ||
+        v.duration == null ||
+        _identified == null ||
+        now() - _identified! > const Duration(seconds: 3) ||
+        (v.duration! - target.duration).abs() > 2 ||
+        seconds >= target.duration) {
+      if (v.state != null && v.state != 1) _clearEvidence();
+      return;
+    }
+    final gap = target.seconds - seconds;
+    final age = now() - _sentAt!;
+    if (gap < 2) {
+      // The old timestamp can echo once before the replacement loads.
+      _clearEvidence();
+      if (age >= const Duration(seconds: 3) || gap < -2) cancelCorrection();
+      return;
+    }
+    if (!_evidence.confirms(now(), seconds, target.duration, _clock.speed)) {
+      return;
+    }
+    _confirmedTime = seconds;
+    _confirmedAt = now();
   }
 
   /// Process the entire batch before scheduling any side effects.
@@ -353,88 +366,96 @@ class Playback {
             );
           }
         case QueueUpdate():
+          if (update.kind == QueueEvent.modified) {
+            _queueChanged();
+            _listId = null;
+            _index = null;
+          } else if (update.kind == QueueEvent.availability &&
+              (update.owner == null || update.owner == video)) {
+            if (_hasNext != null &&
+                update.hasNext != null &&
+                update.hasNext != _hasNext) {
+              _queueChanged();
+            }
+            _hasNext = update.hasNext;
+            _emptyQueueAt = update.hasNext == false ? now() : null;
+          }
           if (autoplay && !inBreak) queue.accept(update, video);
         case RateUpdate(:final speed):
-          if (speed != null && !inBreak) {
-            _seconds = position;
-            _at = _seconds == null ? null : now();
-            _speed = speed.clamp(.25, 4);
-          }
+          if (!inBreak) _clock.rate(speed);
       }
     }
     return offers;
   }
 
-  LoungeCommand? takeReload(int delay, {int limit = 1}) {
-    if (!_active ||
-        _blocked ||
-        _began == null ||
-        _resume == null ||
-        video == null ||
-        attempts >= limit ||
-        _confirmedActive == null) {
-      return null;
+  String? reloadIssue({required bool manual}) {
+    if (_restricted) return 'Livevideo of zoeken niet beschikbaar.';
+    if (_unidentifiedChange) return 'Wachten op bevestiging van de video.';
+    if (_blocked) return 'Skipaanbod of afspeellijst gewijzigd.';
+    if (inBreak && !_active) return 'Reclame gepauzeerd of niet bevestigd.';
+    if (!manual && _skippable) {
+      return 'YouTube meldt een overslaanbare reclame.';
     }
-    final current = now();
-    final elapsed = current - _began!;
-    if (recovering &&
-        _correctionUntil! - current >
-            _recoveryWindow - const Duration(seconds: 3)) {
-      return null;
+    if (_attemptedReload || recovering) return 'Al een herlaadpoging gedaan.';
+    if (inBreak && now() - _began! > const Duration(seconds: 32)) {
+      return 'De reclamepositie is verlopen.';
     }
-    if (elapsed < Duration(seconds: delay) ||
-        elapsed > Duration(seconds: attempts == 0 ? 32 : 50)) {
-      return null;
+    final point = inBreak ? _resume : _target;
+    if (point == null || (!inBreak && (_ambiguous || _clock.uncertain))) {
+      return 'Geen betrouwbare videopositie.';
     }
-    if (_lastReload != null &&
-        (current - _lastReload! < const Duration(seconds: 3) ||
-            _confirmedActive! <= _lastReload! ||
-            current - _confirmedActive! > const Duration(seconds: 5))) {
-      return null;
+    if (!manual &&
+        point.list == null &&
+        (_emptyQueueAt == null ||
+            now() - _emptyQueueAt! > const Duration(seconds: 30))) {
+      return 'Wachtrij onbekend. Herlaad desgewenst handmatig.';
     }
-    attempts++;
-    _lastReload = current;
-    _confirmedActive = null;
-    _confirmedContent = false;
-    _correctTo = _resume;
-    _expectedDuration = duration;
-    _identifiedAfterReload = null;
-    _correctionUntil = current + _recoveryWindow;
-    return LoungeCommand.reload(video!, _resume!, _listId, _index);
+    return null;
   }
 
-  bool _matchesRewind(double actual) {
-    if (!recovering || _correctTo == null) return false;
-    final gap = _correctTo! - actual;
-    final age = _recoveryWindow - (_correctionUntil! - now());
-    // Correct small keyframe drift promptly. For larger gaps only accept
-    // an unmistakable restart near zero, not an arbitrary backward seek.
-    return gap >= 2 &&
-        ((gap <= 15 && age <= const Duration(seconds: 15)) ||
-            (gap > 15 && actual <= 12));
+  LoungeCommand? takeReload(int delay, {bool manual = false}) {
+    if (!manual && (!inBreak || now() - _began! < Duration(seconds: delay))) {
+      return null;
+    }
+    if (reloadIssue(manual: manual) != null) return null;
+    final point = (inBreak ? _resume : _target)!;
+    _attemptedReload = inBreak;
+    _restore = point;
+    _sentAt = now();
+    _manualRestore = manual;
+    _clearEvidence();
+    queue.reset();
+    return LoungeCommand.reload(
+      point.id,
+      point.seconds,
+      point.list,
+      point.index,
+    );
   }
 
   LoungeCommand? takeCorrection() {
-    final target = _correctTo;
-    if (!_confirmedContent ||
-        target == null ||
-        inBreak ||
+    final target = _restore;
+    if (target == null ||
+        !recovering ||
+        _confirmedAt == null ||
+        now() - _confirmedAt! > const Duration(seconds: 2) ||
         !_playing ||
         !canLookup ||
-        position == null) {
+        target.id != video ||
+        target.list != _listId ||
+        target.index != _index ||
+        target.seconds >= duration!) {
       return null;
     }
-    final valid = target < duration! && _matchesRewind(position!);
-    cancelCorrection();
-    if (!valid) return null;
     manualChange();
-    return LoungeCommand.seek(target.toDouble(), action: Action.correct);
+    return LoungeCommand.seek(
+      target.seconds.toDouble(),
+      action: Action.correct,
+    );
   }
 
   Segment? takeSegment(List<Segment> segments) {
-    // A temporary restart at zero can put the player inside an intro.
-    // Wait for the receiver to confirm where the video resumed.
-    if (recovering) return null;
+    if (recovering || _clock.uncertain) return null;
     final time = position;
     if (!_playing || !canLookup || time == null) return null;
     Segment? target;
@@ -445,12 +466,7 @@ class Playback {
         if (target == null || s.end > target.end) target = s;
       }
     }
-    if (target != null) {
-      cancelCorrection();
-      // Wait for fresh receiver feedback instead of simulating a successful seek.
-      _at = null;
-      _seconds = null;
-    }
+    if (target != null) manualChange();
     return target;
   }
 }

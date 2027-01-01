@@ -97,12 +97,13 @@ class AdUpdate extends PlaybackUpdate {
     this.phase = AdPhase.unknown,
     this.contentId,
     this.incomplete = false,
+    this.skippable = false,
   });
   final bool enabled;
   final String description;
   final AdPhase phase;
   final String? contentId;
-  final bool incomplete;
+  final bool incomplete, skippable;
 
   static String _safe(Object? value) {
     if (value is num || value is bool) return '$value';
@@ -143,6 +144,7 @@ class AdUpdate extends PlaybackUpdate {
       description,
       phase: phase,
       contentId: map['contentVideoId']?.toString(),
+      skippable: _true(map['isSkippable']),
       incomplete: state == null && !adPlaying && !explicit,
     );
   }
@@ -274,7 +276,8 @@ class EventCursor {
         case 'onVideoChange':
         case 'onStateChange':
           updates.add(
-            VideoUpdate(fields, identified: e.name != 'onStateChange'),
+            // Partial nowPlaying reports may only carry a state or rate.
+            VideoUpdate(fields, identified: e.name == 'onVideoChange'),
           );
           if (fields.containsKey('hasNext')) {
             updates.add(QueueUpdate.availability(fields));

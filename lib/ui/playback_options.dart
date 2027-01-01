@@ -43,7 +43,7 @@ class PlaybackOptions extends StatelessWidget {
           SwitchListTile.adaptive(
             contentPadding: EdgeInsets.zero,
             title: const Text('Herlaadtruc bij reclame'),
-            subtitle: const Text('Experimenteel'),
+            subtitle: const Text('Automatisch herladen · experimenteel'),
             value: settings.reload,
             onChanged: enabled
                 ? (value) => control.save(settings.copyWith(reload: value))
@@ -77,7 +77,7 @@ class PlaybackOptions extends StatelessWidget {
             DropdownButtonFormField<int>(
               initialValue: settings.attempts,
               decoration: const InputDecoration(
-                labelText: 'Maximaal aantal pogingen',
+                labelText: 'Pogingen per minuut',
                 prefixIcon: Icon(Icons.repeat_rounded),
                 border: OutlineInputBorder(),
               ),
@@ -98,7 +98,7 @@ class PlaybackOptions extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             const Text(
-              'De wachttijd begint bij reclamedetectie. De limiet geldt per blok en per minuut. Herhalen kan na 3 seconden bij een nieuw signaal. Bij een herstart kan de app eenmaal terugzoeken naar de onthouden positie.',
+              'Maximaal één automatische poging per reclameblok. De minuutlimiet geldt ook voor handmatig herladen. Bij een onbekende wachtrij kun je zelf kiezen voor Video herladen.',
             ),
           ],
           const Divider(height: 22),

@@ -1,6 +1,6 @@
 import '../monitor/model.dart';
 
-/// Lounge form keys are numbered together, including read-only requests.
+/// Every one-command form has a local req0 and a session-wide offset.
 enum Action { skip, reload, seek, correct, remote, append, refresh }
 
 class LoungeCommand {
@@ -32,14 +32,15 @@ class LoungeCommand {
         '__sc': 'setPlaylist',
         '_videoId': id,
         '_currentTime': '$seconds',
-        '_currentIndex': '${listId == null ? -1 : index ?? -1}',
+        '_currentIndex': '${index ?? -1}',
         '_listId': ?listId,
         '_audioOnly': 'false',
       };
   final Action action;
   final Map<String, String> fields;
-  Map<String, String> body(int number) => {
+  Map<String, String> body(int offset) => {
     'count': '1',
-    for (final field in fields.entries) 'req$number${field.key}': field.value,
+    'ofs': '$offset',
+    for (final field in fields.entries) 'req0${field.key}': field.value,
   };
 }

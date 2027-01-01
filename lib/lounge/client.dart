@@ -95,7 +95,7 @@ class Lounge implements LoungeLink {
   static const _version = {'VER': '8', 'CVER': '1'};
   String? _token, _sid, _gsession;
   bool _closed = false, _started = false, _busy = false, _polling = false;
-  int _rid = 1, _command = 0;
+  int _rid = 1, _offset = 0;
 
   Future<String> _post(
     String path,
@@ -194,13 +194,15 @@ class Lounge implements LoungeLink {
     if (_busy) throw StateError('Parallelle opdracht');
     _busy = true;
     try {
+      // Reserve before I/O. A timeout does not mean the receiver did nothing.
+      final session = _session;
+      final rid = _rid++;
+      final offset = _offset++;
       await _post(_bind, {
-        ..._session,
+        ...session,
         ..._version,
-        'RID': '$_rid',
-      }, command.body(_command));
-      _rid++;
-      _command++;
+        'RID': '$rid',
+      }, command.body(offset));
     } finally {
       _busy = false;
     }

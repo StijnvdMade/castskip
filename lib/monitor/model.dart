@@ -37,14 +37,15 @@ enum SegmentCategory {
 
 class Settings {
   static const maxAttempts = 5;
-  static const delays = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30];
+  static const defaultDelay = 2;
+  static final delays = List<int>.generate(30, (i) => i + 1, growable: false);
   const Settings({
     this.ip = '10.0.0.2',
     this.automatic = false,
     this.diagnosis = false,
     this.theme = Appearance.system,
     this.reload = false,
-    this.delay = 1,
+    this.delay = defaultDelay,
     this.attempts = 1,
     this.sponsorBlock = false,
     this.sponsorOnly = false,
@@ -93,7 +94,7 @@ class Settings {
       attempts: attempts is int && attempts >= 1 && attempts <= maxAttempts
           ? attempts
           : 1,
-      delay: delay is int && delays.contains(delay) ? delay : 1,
+      delay: delay is int && delays.contains(delay) ? delay : defaultDelay,
       sponsorBlock: data['sponsorBlock'] == true,
       sponsorOnly: data['sponsorOnly'] == true && data['diagnosis'] != true,
       autoplay: data['autoplay'] == true,
@@ -191,7 +192,7 @@ class Snapshot {
   );
 }
 
-enum MediaKey { previous, play, pause, next, seek, volume, mute }
+enum MediaKey { previous, play, pause, next, seek, reload, volume, mute }
 
 typedef CastVolume = ({double level, bool muted});
 
@@ -207,9 +208,10 @@ class MediaStatus {
     this.volume,
     this.hasVideo = false,
     this.title,
+    this.reloadIssue,
   });
   final int revision;
-  final String? title;
+  final String? title, reloadIssue;
   final bool? playing;
   final double? seconds, duration;
   final double speed;
@@ -227,6 +229,7 @@ class MediaStatus {
   Map<String, Object?> toMap() => {
     'revision': revision,
     'title': title,
+    'reloadIssue': reloadIssue,
     'playing': playing,
     'seconds': seconds,
     'duration': duration,
@@ -239,6 +242,7 @@ class MediaStatus {
   factory MediaStatus.from(Map data) => MediaStatus(
     revision: data['revision'] as int,
     title: data['title'] as String?,
+    reloadIssue: data['reloadIssue'] as String?,
     playing: data['playing'] as bool?,
     seconds: (data['seconds'] as num?)?.toDouble(),
     duration: (data['duration'] as num?)?.toDouble(),

@@ -188,10 +188,51 @@ class _Home extends StatelessWidget {
                               ? control.skip
                               : null,
                           icon: const Icon(Icons.skip_next_rounded),
-                          label: const Text('Nu overslaan'),
+                          label: const Text('Skipknop gebruiken'),
                         ),
                       ),
                     ),
+                    if (state.media case final media?
+                        when settings.fullControls)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Video herladen'),
+                              onPressed:
+                                  !enabled ||
+                                      state.offer != null ||
+                                      !media.hasVideo ||
+                                      media.reloadIssue != null ||
+                                      state.phase == Phase.sending
+                                  ? null
+                                  : () => control.media(
+                                      media.revision,
+                                      MediaKey.reload,
+                                    ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              state.offer != null
+                                  ? 'Gebruik de beschikbare skipknop.'
+                                  : media.reloadIssue ??
+                                        (!media.hasVideo
+                                            ? 'Geen betrouwbare videopositie.'
+                                            : 'Herlaadt vanaf de onthouden positie. YouTube kan de wachtrij wijzigen.'),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -208,7 +249,7 @@ class _Home extends StatelessWidget {
                         ? 'Herladen, Autoplay en SponsorBlock'
                         : [
                             if (settings.reloadEnabled)
-                              'Herladen na ${settings.delay} s (max. ${settings.attempts}×)',
+                              'Herladen na ${settings.delay} s (max. ${settings.attempts}×/min)',
                             if (settings.autoplayEnabled) 'Autoplay',
                             if (settings.segmentsEnabled) 'SponsorBlock',
                           ].join(' · '),
