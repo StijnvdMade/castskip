@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../lounge/command.dart';
+import '../lounge/recommendation.dart';
 import '../lounge/title.dart';
 import '../sponsor/sponsor_block.dart';
 import 'model.dart';
@@ -13,17 +14,22 @@ class Automation {
     required this.now,
     required this.source,
     required this.titleSource,
+    required this.recommendationSource,
     required this.publish,
     required this.send,
     required this.log,
     required this.busy,
     required this.reloadAllowed,
   }) : _started = now(),
-       playback = Playback(now);
+       playback = Playback(now, log: log);
 
   final Duration Function() now;
   final SegmentSource Function() source;
   final TitleSource Function() titleSource;
+  final RecommendationSource Function() recommendationSource;
+  RecommendationSource? _recommendation;
+  int? _lookupRevision;
+  String? _lastQueueMessage;
   final void Function() publish;
   TitleSource? _titles;
   String? _titleRequest;
@@ -49,7 +55,18 @@ class Automation {
 
   void sync(Settings settings) {
     if (_closed) return;
-    if (!settings.autoplayEnabled) playback.queue.reset();
+    if (!settings.fullControls ||
+        (!settings.autoplayEnabled && _settings.autoplayEnabled)) {
+      playback.disableAutoplay();
+    }
+    if (!settings.autoplayEnabled ||
+        !playback.canAutoplay ||
+        _lookupRevision != playback.queue.revision ||
+        !playback.queue.needsSuggestion) {
+      _recommendation?.close();
+      _recommendation = null;
+    }
+    if (!settings.autoplayEnabled) _lastQueueMessage = null;
     _settings = settings;
     _timer?.cancel();
     final video = playback.video;
@@ -80,6 +97,70 @@ class Automation {
     }
     if (!_enabled) return;
     _check();
+  }
+
+  void _queueMessage(String message) {
+    if (_lastQueueMessage == message) return;
+    _lastQueueMessage = message;
+    log('Autoplay · $message');
+  }
+
+  Future<void> _findRecommendation(String video) async {
+    final client = _recommendation = recommendationSource();
+    _lookupRevision = playback.queue.revision;
+    _queueMessage('Geen tv-aanbeveling. YouTube wordt geraadpleegd.');
+    String? result;
+    var failed = false;
+    try {
+      result = await client.fetch(video);
+    } catch (_) {
+      failed = true;
+    } finally {
+      client.close();
+    }
+    if (_closed || client != _recommendation) return;
+    _recommendation = null;
+    if (!_settings.autoplayEnabled ||
+        playback.video != video ||
+        _lookupRevision != playback.queue.revision ||
+        !playback.canAutoplay ||
+        !playback.queue.needsSuggestion) {
+      return;
+    }
+    playback.queue.lookupFinished(video, result);
+    if (failed || result == null) {
+      _queueMessage(
+        failed
+            ? 'Openbare aanbeveling niet bereikbaar.'
+            : 'YouTube gaf geen bruikbare aanbeveling.',
+      );
+    }
+    // A skip, a user action or a queue event may have arrived in the meantime.
+    sync(_settings);
+  }
+
+  bool _autoplay() {
+    if (!_settings.autoplayEnabled || !playback.canAutoplay) return false;
+    final queue = playback.queue;
+    if (playback.hasNext) {
+      _queueMessage('Er staat al een volgende video klaar.');
+      return false;
+    }
+    if (queue.requested) return false;
+    if (!queue.empty) {
+      _queueMessage('Wachten op bevestiging van een lege wachtrij.');
+      return false;
+    }
+    final command = playback.takeAutoplay();
+    if (command != null) {
+      _queueMessage('Aanbeveling toevoegen aan de wachtrij.');
+      send(command);
+      return true;
+    }
+    if (_recommendation == null && queue.canLookup) {
+      unawaited(_findRecommendation(playback.video!));
+    }
+    return false;
   }
 
   Future<void> _findTitle(String id) async {
@@ -173,18 +254,14 @@ class Automation {
     if (_settings.segmentsEnabled) {
       final match = playback.takeSegment(_segments);
       if (match != null) {
-        log('SponsorBlock · ${match.category.label} overslaan.');
+        log(
+          'SponsorBlock · ${match.category.label} overslaan tot ${match.end.floor()} s.',
+        );
         send(LoungeCommand.seek(match.end));
         return;
       }
     }
-    if (_settings.autoplayEnabled) {
-      final command = playback.takeAutoplay();
-      if (command != null) {
-        send(command);
-        return;
-      }
-    }
+    if (_autoplay()) return;
     _refresh();
   }
 
@@ -205,6 +282,8 @@ class Automation {
 
   void close() {
     _closed = true;
+    _recommendation?.close();
+    _recommendation = null;
     _titles?.close();
     _titles = null;
     _timer?.cancel();

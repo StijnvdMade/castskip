@@ -15,8 +15,16 @@ typedef _Target = ({
 });
 
 class Playback {
-  Playback(this.now) : queue = Autoplay(now), _clock = ContentClock(now);
+  Playback(this.now, {this.log})
+    : queue = Autoplay(now),
+      _clock = ContentClock(now);
   final Autoplay queue;
+  final void Function(String)? log;
+  bool get hasNext => _hasNext == true;
+  // Only for the first video of a fresh Lounge binding. Some receivers
+  // report navigation and up-next before the first nowPlaying.
+  final _initialQueue = <QueueUpdate>[];
+  Duration? _initialAt;
   final Duration Function() now;
   ContentClock _clock;
   String? video, _listId, title;
@@ -77,23 +85,27 @@ class Playback {
   }
 
   void manualChange({double? seekTo}) {
-    _seek = seekTo == null ? null : (seconds: seekTo, at: now());
     queue.reset();
+    _resetPosition(seekTo);
+  }
+
+  // A validated segment jump changes time, not the current queue. Still
+  // require a new playback sample before acting on the queue.
+  void _resetPosition([double? seekTo]) {
+    _seek = seekTo == null ? null : (seconds: seekTo, at: now());
     cancelCorrection();
     _clock.clear();
     _state = null;
   }
 
-  LoungeCommand? takeAutoplay() {
-    if (recovering ||
-        !_playing ||
-        !canLookup ||
-        _clock.uncertain ||
-        position == null) {
-      return null;
-    }
-    return queue.take();
-  }
+  bool get canAutoplay =>
+      !recovering &&
+      _playing &&
+      canLookup &&
+      !_clock.uncertain &&
+      position != null;
+
+  LoungeCommand? takeAutoplay() => canAutoplay ? queue.take() : null;
 
   _Target? get _target {
     final time = _clock.position;
@@ -220,6 +232,20 @@ class Playback {
       _clearEvidence();
       return;
     }
+    if (stopped &&
+        !inBreak &&
+        _state != null &&
+        video != null &&
+        (v.id == null || v.id == '' || v.id == video)) {
+      final last = _clock.lastReported;
+      final length = duration;
+      final label = v.state == 0 ? 'Video afgelopen' : 'Afspeelstatus gewist';
+      if (last != null && length != null) {
+        log?.call(
+          '$label · laatste videometing ${last.floor()} van ${length.floor()} s.',
+        );
+      }
+    }
     if (v.id != null && v.id != video) _newVideo(v.id);
     if (video == null) return;
     if (v.restricted) {
@@ -336,6 +362,31 @@ class Playback {
     _confirmedAt = now();
   }
 
+  void _navigation(QueueUpdate update, bool autoplay) {
+    if (update.owner != null && update.owner != video) return;
+    if (update.kind == QueueEvent.modified) {
+      _queueChanged();
+      _listId = null;
+      _index = null;
+    } else if (update.kind == QueueEvent.availability) {
+      if (_hasNext != null &&
+          update.hasNext != null &&
+          update.hasNext != _hasNext) {
+        _queueChanged();
+      }
+      _hasNext = update.hasNext;
+      _emptyQueueAt = update.hasNext == false ? now() : null;
+    }
+    // Navigation can arrive during a pre-roll. The actual append still
+    // requires current, playing content, never an ad or a live stream.
+    if (autoplay) queue.accept(update, video);
+  }
+
+  void disableAutoplay() {
+    _initialQueue.clear();
+    queue.reset();
+  }
+
   /// Process the entire batch before scheduling any side effects.
   List<AdUpdate> apply(List<PlaybackUpdate> batch, {bool autoplay = false}) {
     final offers = <AdUpdate>[];
@@ -356,6 +407,17 @@ class Playback {
         case VideoUpdate():
           final revoke = inBreak;
           _video(update);
+          if (_initialQueue.isNotEmpty &&
+              (video != null || update.id == '' || update.state == 0)) {
+            if (autoplay &&
+                video != null &&
+                now() - _initialAt! <= const Duration(seconds: 3)) {
+              for (final early in _initialQueue) {
+                _navigation(early, true);
+              }
+            }
+            _initialQueue.clear();
+          }
           if (revoke && !inBreak) {
             offers.add(
               const AdUpdate(
@@ -366,21 +428,18 @@ class Playback {
             );
           }
         case QueueUpdate():
-          if (update.kind == QueueEvent.modified) {
-            _queueChanged();
-            _listId = null;
-            _index = null;
-          } else if (update.kind == QueueEvent.availability &&
-              (update.owner == null || update.owner == video)) {
-            if (_hasNext != null &&
-                update.hasNext != null &&
-                update.hasNext != _hasNext) {
-              _queueChanged();
+          if (autoplay && video == null && revision == 0) {
+            if (update.kind == QueueEvent.modified || update.hasNext == true) {
+              _initialQueue.clear();
             }
-            _hasNext = update.hasNext;
-            _emptyQueueAt = update.hasNext == false ? now() : null;
+            if (update.kind != QueueEvent.modified) {
+              _initialQueue.removeWhere((old) => old.kind == update.kind);
+              if (_initialQueue.isEmpty) _initialAt = now();
+              _initialQueue.add(update);
+            }
+          } else {
+            _navigation(update, autoplay);
           }
-          if (autoplay && !inBreak) queue.accept(update, video);
         case RateUpdate(:final speed):
           if (!inBreak) _clock.rate(speed);
       }
@@ -463,10 +522,16 @@ class Playback {
       if (s.start > time) break;
       if (s.end > time + .25 && s.end <= duration! && !_attempted.contains(s)) {
         _attempted.add(s);
+        if (duration! - s.end <= 3) {
+          log?.call(
+            'SponsorBlock · ${s.category.label} loopt tot het einde. Geen sprong.',
+          );
+          continue;
+        }
         if (target == null || s.end > target.end) target = s;
       }
     }
-    if (target != null) manualChange();
+    if (target != null) _resetPosition();
     return target;
   }
 }

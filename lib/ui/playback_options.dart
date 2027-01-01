@@ -115,7 +115,7 @@ class PlaybackOptions extends StatelessWidget {
           ),
           if (settings.autoplay)
             const Text(
-              'Vereist wachtrijgegevens en een aanbeveling van YouTube. Bij uitzetten blijft een al toegevoegde video staan.',
+              'Bij een bevestigde lege wachtrij gebruikt CastSkip de aanbeveling van de tv. Ontbreekt die, dan vraagt de app met de video-ID een openbare aanbeveling op bij YouTube. Uitzetten laat toegevoegde video’s staan.',
             ),
           const Divider(height: 22),
           SwitchListTile.adaptive(
@@ -139,6 +139,9 @@ class PlaybackOptions extends StatelessWidget {
         if (settings.sponsorOnly || settings.sponsorBlock) ...[
           const SizedBox(height: 10),
           CategoryChips(control),
+          const Text(
+            'Segmenten die eindigen in de laatste 3 seconden blijven spelen.',
+          ),
           if (settings.categories.isEmpty)
             const Text('Kies minstens één categorie om segmenten op te halen.'),
         ],

@@ -6,6 +6,7 @@ import '../lounge/client.dart';
 import '../lounge/events.dart';
 import '../lounge/command.dart';
 import '../lounge/title.dart';
+import '../lounge/recommendation.dart';
 import '../sponsor/sponsor_block.dart';
 import 'automation.dart';
 import 'command_queue.dart';
@@ -22,6 +23,7 @@ class Monitor {
     this.loungeFactory = Lounge.new,
     this.segmentFactory = SponsorBlock.new,
     this.titleFactory = YouTubeTitle.new,
+    this.recommendationFactory = YouTubeRecommendation.new,
     this.onReload,
     List<Duration> initialCooldowns = const [],
     Duration Function()? now,
@@ -37,6 +39,7 @@ class Monitor {
   }
   final SegmentSource Function() segmentFactory;
   final TitleSource Function() titleFactory;
+  final RecommendationSource Function() recommendationFactory;
   final void Function()? onReload;
   final _deadlines = <Duration>[];
   // A transport failure may happen after YouTube has applied setPlaylist.
@@ -246,6 +249,7 @@ class Monitor {
         now: _gate.now,
         source: segmentFactory,
         titleSource: titleFactory,
+        recommendationSource: recommendationFactory,
         publish: () => _publish(state.phase, state.detail),
         send: (command) => unawaited(_commands.submit(() => _send(command))),
         log: (line) {
@@ -288,7 +292,9 @@ class Monitor {
     final wasInBreak = automation.playback.inBreak;
     final updates = automation.playback.apply(
       batch,
-      autoplay: _settings.autoplayEnabled,
+      // Keep short-lived receiver observations for a mid-video opt-in.
+      // Only Automation may start the lookup or append, after opt-in.
+      autoplay: _settings.fullControls,
     );
     if (!automation.playback.inBreak &&
         automation.playback.position != null &&

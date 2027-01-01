@@ -1,20 +1,50 @@
 import '../lounge/command.dart';
 import '../lounge/events.dart';
 
-/// Both signals must come from the current video's Lounge session. A change
-/// to the queue invalidates the pair even if the user later removes an item.
+/// Repeated polls renew the validity of an observation without postponing
+/// the end of the settling period. A gap in coverage starts it over.
+class _Signal {
+  Duration? _since, _last;
+
+  bool fresh(Duration now) =>
+      _last != null && now - _last! <= const Duration(seconds: 30);
+
+  bool stable(Duration now) =>
+      fresh(now) && now - _since! >= const Duration(seconds: 2);
+
+  void observe(Duration now) {
+    if (!fresh(now)) _since = now;
+    _last = now;
+  }
+
+  void clear() => _since = _last = null;
+}
+
+/// One recommendation per playing video. A public lookup may supply a
+/// suggestion, never evidence that the actual receiver queue is empty.
 class Autoplay {
   Autoplay(this.now);
   final Duration Function() now;
-  String? _candidate;
-  Duration? _emptyAt, _suggestedAt;
-  bool _requested = false;
+  final _empty = _Signal(), _suggested = _Signal();
+  String? _candidate, _fallback;
+  Duration? _fallbackAt;
+  bool _requested = false, _checked = false;
+  int _revision = 0;
+  int get revision => _revision;
+  bool get requested => _requested;
+  bool get empty => _empty.fresh(now());
+  bool get _hasCandidate => _candidate != null && _suggested.fresh(now());
+  bool get needsSuggestion =>
+      !_requested && _empty.stable(now()) && !_hasCandidate;
+  bool get canLookup => !_checked && needsSuggestion;
 
   void reset({bool videoChanged = false}) {
-    _candidate = null;
-    _emptyAt = null;
-    _suggestedAt = null;
-    if (videoChanged) _requested = false;
+    _revision++;
+    _candidate = _fallback = null;
+    _fallbackAt = null;
+    _empty.clear();
+    _suggested.clear();
+    if (videoChanged) _requested = _checked = false;
   }
 
   void accept(QueueUpdate update, String? video) {
@@ -30,33 +60,40 @@ class Autoplay {
         if (update.hasNext != false) {
           reset();
         } else {
-          _emptyAt = now();
+          _empty.observe(now());
         }
       case QueueEvent.suggestion:
         final id = update.suggestion;
+        if (_candidate != id) _suggested.clear();
         _candidate = validVideoId(id) && id != video ? id : null;
-        _suggestedAt = now();
+        if (_candidate != null) {
+          _fallback = null;
+          _suggested.observe(now());
+        }
+    }
+  }
+
+  void lookupFinished(String video, String? result) {
+    _checked = true;
+    if (needsSuggestion && validVideoId(result) && result != video) {
+      _fallback = result;
+      _fallbackAt = now();
     }
   }
 
   LoungeCommand? take() {
-    final empty = _emptyAt, suggested = _suggestedAt;
-    if (_requested ||
-        empty == null ||
-        suggested == null ||
-        _candidate == null) {
-      return null;
-    }
     final time = now();
-    // Allow a burst of queue changes to settle. Don't reuse old evidence.
-    for (final stamp in [empty, suggested]) {
-      final age = time - stamp;
-      if (age < const Duration(seconds: 2) ||
-          age > const Duration(seconds: 30)) {
-        return null;
-      }
+    if (_requested || !_empty.stable(time)) return null;
+    String? id;
+    if (_hasCandidate) {
+      if (!_suggested.stable(time)) return null;
+      id = _candidate;
+    } else if (_fallbackAt != null &&
+        time - _fallbackAt! <= const Duration(seconds: 30)) {
+      id = _fallback;
     }
+    if (id == null) return null;
     _requested = true;
-    return LoungeCommand.append(_candidate!);
+    return LoungeCommand.append(id);
   }
 }
